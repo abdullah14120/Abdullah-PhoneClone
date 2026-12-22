@@ -126,7 +126,7 @@ class MainActivity : ComponentActivity() {
                         )
 
                         ScreenRoute.RECEIVER_SCAN -> ReceiverScanScreen(
-                            hasCameraPermission = PermissionHelper.hasCameraPermission(this),
+                            hasCameraPermission = PermissionHelper.hasCameraPermission(this@MainActivity),
                             wifiConnectState = state.wifiConnectState,
                             isLoadingCatalog = state.isLoadingCatalog,
                             connectionError = state.connectionError,
