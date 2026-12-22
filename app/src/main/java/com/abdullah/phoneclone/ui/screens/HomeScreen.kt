@@ -147,8 +147,7 @@ fun HomeScreen(
 
             // العنوان الرئيسي
             Text(
-                text = "انقل هاتفك بالكامل
-بسرعة الواي فاي المباشر",
+                text = "انقل هاتفك بالكامل\nبسرعة الواي فاي المباشر",
                 style = MaterialTheme.typography.displaySmall.copy(
                     fontSize = 28.sp,
                     lineHeight = 38.sp
