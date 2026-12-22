@@ -86,7 +86,7 @@ class CloneTransferClient(
         }
         engine {
             maxConnectionsCount = 16
-            endpoint {
+            endpoint.apply {
                 maxConnectionsPerRoute = 8
                 keepAliveTime = 30_000L
                 connectAttempts = 3
