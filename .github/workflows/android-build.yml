@@ -48,7 +48,7 @@ jobs:
       - name: Prepare Gradle command
         id: gradle_cmd
         run: |
-          if [ -f "./gradlew" ]; then
+          if [ -f "./gradlew" ] && [ -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
             chmod +x ./gradlew
             echo "cmd=./gradlew" >> "$GITHUB_OUTPUT"
           else
