@@ -1,0 +1,634 @@
+package com.abdullah.phoneclone.ui.viewmodel
+
+import android.app.Application
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Environment
+import android.os.StatFs
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.abdullah.phoneclone.core.data.DefaultSmsRoleHelper
+import com.abdullah.phoneclone.core.data.LocalDataSourceProvider
+import com.abdullah.phoneclone.core.engine.CloneFinalReport
+import com.abdullah.phoneclone.core.engine.CloneOrchestrator
+import com.abdullah.phoneclone.core.installer.InstallOutcome
+import com.abdullah.phoneclone.core.network.HotspotManager
+import com.abdullah.phoneclone.core.network.HotspotState
+import com.abdullah.phoneclone.core.network.NetworkUtils
+import com.abdullah.phoneclone.core.network.TransferForegroundService
+import com.abdullah.phoneclone.core.network.WifiConnectState
+import com.abdullah.phoneclone.core.network.WifiConnector
+import com.abdullah.phoneclone.core.protocol.AppCatalogItem
+import com.abdullah.phoneclone.core.protocol.DataCategory
+import com.abdullah.phoneclone.core.protocol.DeviceSummary
+import com.abdullah.phoneclone.core.protocol.TransferProgressState
+import com.abdullah.phoneclone.core.qr.QrCodeGenerator
+import com.abdullah.phoneclone.core.qr.QrPayload
+import com.abdullah.phoneclone.core.server.CloneHttpServer
+import com.abdullah.phoneclone.core.server.CloneTransferClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class AppRole { NONE, SENDER, RECEIVER }
+
+enum class ScreenRoute {
+    HOME,
+    SENDER_WAIT,
+    RECEIVER_SCAN,
+    RECEIVER_PICKER,
+    TRANSFER_PROGRESS,
+    COMPLETION_REPORT
+}
+
+enum class AppInstallStatus { PENDING, INSTALLING, INSTALLED, FAILED }
+
+data class AppInstallUiItem(
+    val packageName: String,
+    val appName: String,
+    val versionName: String,
+    val sizeBytes: Long,
+    val isSplitApk: Boolean,
+    val status: AppInstallStatus = AppInstallStatus.PENDING,
+    val errorReason: String? = null
+)
+
+data class PhoneCloneUiState(
+    val currentScreen: ScreenRoute = ScreenRoute.HOME,
+    val role: AppRole = AppRole.NONE,
+    val isDarkTheme: Boolean = true,
+    val isVpnWarningVisible: Boolean = false,
+
+    // حالة الهاتف القديم (المرسِل)
+    val hotspotState: HotspotState = HotspotState.Idle,
+    val qrPayload: QrPayload? = null,
+    val qrBitmap: Bitmap? = null,
+    val isPasswordVisible: Boolean = false,
+
+    // حالة الهاتف الجديد (المستقبِل)
+    val wifiConnectState: WifiConnectState = WifiConnectState.Idle,
+    val activeConnectionHostIp: String = "",
+    val activeConnectionPort: Int = CloneHttpServer.DEFAULT_PORT,
+    val activeConnectionToken: String = "",
+    val isLoadingCatalog: Boolean = false,
+    val connectionError: String? = null,
+    val remoteSummary: DeviceSummary? = null,
+    val remoteApps: List<AppCatalogItem> = emptyList(),
+    val selectedCategories: Set<DataCategory> = setOf(
+        DataCategory.CONTACTS,
+        DataCategory.SMS,
+        DataCategory.CALL_LOGS,
+        DataCategory.IMAGES,
+        DataCategory.VIDEOS,
+        DataCategory.AUDIO,
+        DataCategory.DOCUMENTS,
+        DataCategory.APPS
+    ),
+    val selectedAppPackages: Set<String> = emptySet(),
+    val receiverFreeBytes: Long = 0L,
+
+    // حالة الرسائل الافتراضية
+    val previousDefaultSmsPackage: String? = null,
+    val shouldPromptRestoreSmsApp: Boolean = false,
+
+    // حالة النقل المشتركة (المتزامنة بين الهاتفين)
+    val transferProgress: TransferProgressState = TransferProgressState(),
+
+    // حالة التقرير وتثبيت التطبيقات
+    val finalReport: CloneFinalReport? = null,
+    val appInstallQueue: List<AppInstallUiItem> = emptyList(),
+    val isBatchInstalling: Boolean = false
+)
+
+class PhoneCloneViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val appContext = application.applicationContext
+    private val hotspotManager = HotspotManager(appContext)
+    private val wifiConnector = WifiConnector(appContext)
+
+    private var httpServer: CloneHttpServer? = null
+    private var transferClient: CloneTransferClient? = null
+    private var orchestrator: CloneOrchestrator? = null
+
+    private var hotspotObserverJob: Job? = null
+    private var serverProgressJob: Job? = null
+    private var wifiObserverJob: Job? = null
+    private var clientProgressJob: Job? = null
+    private var activeTransferJob: Job? = null
+
+    private val _uiState = MutableStateFlow(
+        PhoneCloneUiState(
+            isVpnWarningVisible = NetworkUtils.isVpnActive(appContext),
+            receiverFreeBytes = queryFreeStorageBytes()
+        )
+    )
+    val uiState: StateFlow<PhoneCloneUiState> = _uiState.asStateFlow()
+
+    fun toggleTheme() {
+        _uiState.update { it.copy(isDarkTheme = !it.isDarkTheme) }
+    }
+
+    fun refreshEnvironmentChecks() {
+        _uiState.update {
+            it.copy(
+                isVpnWarningVisible = NetworkUtils.isVpnActive(appContext),
+                receiverFreeBytes = queryFreeStorageBytes()
+            )
+        }
+    }
+
+    fun togglePasswordVisibility() {
+        _uiState.update { it.copy(isPasswordVisible = !it.isPasswordVisible) }
+    }
+
+    // ==================== مسار الهاتف القديم (المرسِل) ====================
+
+    fun startSenderFlow() {
+        cleanupSession()
+        _uiState.update {
+            it.copy(
+                role = AppRole.SENDER,
+                currentScreen = ScreenRoute.SENDER_WAIT,
+                hotspotState = HotspotState.Starting,
+                qrPayload = null,
+                qrBitmap = null,
+                transferProgress = TransferProgressState()
+            )
+        }
+
+        hotspotObserverJob?.cancel()
+        hotspotObserverJob = viewModelScope.launch {
+            hotspotManager.state.collect { hsState ->
+                _uiState.update { it.copy(hotspotState = hsState) }
+                if (hsState is HotspotState.Running && httpServer == null) {
+                    launchServerAndGenerateQr(hsState)
+                }
+            }
+        }
+        hotspotManager.startHotspot()
+    }
+
+    private suspend fun launchServerAndGenerateQr(hsState: HotspotState.Running) {
+        withContext(Dispatchers.IO) {
+            val token = QrPayload.generateToken()
+            val dataSource = LocalDataSourceProvider(appContext)
+            val server = CloneHttpServer(dataSource = dataSource, sessionToken = token)
+            val boundPort = server.start()
+            httpServer = server
+
+            val payload = QrPayload(
+                ssid = hsState.ssid,
+                password = hsState.password,
+                port = boundPort,
+                hostIp = hsState.hostIp,
+                token = token
+            )
+            val qrBitmap = QrCodeGenerator.generate(payload.encode(), sizePx = 760)
+
+            _uiState.update {
+                it.copy(
+                    qrPayload = payload,
+                    qrBitmap = qrBitmap
+                )
+            }
+
+            serverProgressJob?.cancel()
+            serverProgressJob = viewModelScope.launch {
+                server.progressState.collect { progress ->
+                    _uiState.update { state ->
+                        val nextScreen = when {
+                            progress.isCompleted -> ScreenRoute.COMPLETION_REPORT
+                            progress.isRunning -> ScreenRoute.TRANSFER_PROGRESS
+                            else -> state.currentScreen
+                        }
+                        state.copy(
+                            transferProgress = progress,
+                            currentScreen = nextScreen
+                        )
+                    }
+                    if (progress.isRunning) {
+                        TransferForegroundService.updateProgress(
+                            context = appContext,
+                            title = "جارٍ إرسال البيانات (${progress.percent}%)",
+                            subtitle = progress.currentItemName.ifBlank { "متصل بـ ${progress.peerDeviceName}" },
+                            progress = progress.percent
+                        )
+                    } else if (progress.isCompleted || progress.isCancelled) {
+                        TransferForegroundService.stop(appContext)
+                    }
+                }
+            }
+        }
+    }
+
+    // ==================== مسار الهاتف الجديد (المستقبِل) ====================
+
+    fun startReceiverFlow() {
+        cleanupSession()
+        _uiState.update {
+            it.copy(
+                role = AppRole.RECEIVER,
+                currentScreen = ScreenRoute.RECEIVER_SCAN,
+                wifiConnectState = WifiConnectState.Idle,
+                connectionError = null,
+                isLoadingCatalog = false,
+                remoteSummary = null,
+                remoteApps = emptyList(),
+                finalReport = null,
+                appInstallQueue = emptyList(),
+                receiverFreeBytes = queryFreeStorageBytes()
+            )
+        }
+    }
+
+    fun onQrScanned(rawContent: String): Boolean {
+        val payload = QrPayload.decode(rawContent) ?: return false
+        connectToSender(payload)
+        return true
+    }
+
+    fun connectManually(
+        ssid: String,
+        password: String,
+        hostIp: String,
+        port: Int,
+        token: String
+    ) {
+        val payload = QrPayload(
+            ssid = ssid.trim(),
+            password = password.trim(),
+            port = port,
+            hostIp = hostIp.trim().ifEmpty { "192.168.43.1" },
+            token = token.trim(),
+            deviceName = ssid.trim()
+        )
+        connectToSender(payload)
+    }
+
+    private fun connectToSender(payload: QrPayload) {
+        // تجنب إعادة التشغيل إن كنا نتصل حالياً
+        if (_uiState.value.wifiConnectState is WifiConnectState.Connecting || _uiState.value.isLoadingCatalog) {
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                qrPayload = payload,
+                connectionError = null,
+                isLoadingCatalog = false
+            )
+        }
+
+        wifiObserverJob?.cancel()
+        wifiObserverJob = viewModelScope.launch {
+            wifiConnector.state.collect { wifiState ->
+                _uiState.update { it.copy(wifiConnectState = wifiState) }
+                when (wifiState) {
+                    is WifiConnectState.Connected -> {
+                        val resolvedIp = wifiState.serverIp.ifBlank { payload.hostIp }
+                        authenticateAndLoadCatalog(
+                            hostIp = resolvedIp,
+                            fallbackIp = payload.hostIp,
+                            port = payload.port,
+                            token = payload.token,
+                            peerName = payload.deviceName
+                        )
+                    }
+                    is WifiConnectState.Failed -> {
+                        _uiState.update {
+                            it.copy(
+                                isLoadingCatalog = false,
+                                connectionError = wifiState.message
+                            )
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+
+        wifiConnector.connect(payload.ssid, payload.password)
+    }
+
+    private fun authenticateAndLoadCatalog(
+        hostIp: String,
+        fallbackIp: String,
+        port: Int,
+        token: String,
+        peerName: String
+    ) {
+        if (_uiState.value.isLoadingCatalog || _uiState.value.remoteSummary != null) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isLoadingCatalog = true, connectionError = null) }
+
+            val candidates = listOf(hostIp, fallbackIp, "192.168.43.1").distinct().filter { it.isNotBlank() }
+            var connectedClient: CloneTransferClient? = null
+            var connectedIp = hostIp
+
+            // محاولات ذكية متدرجة لأن نظام أندرويد يحتاج ~1 ثانية لتثبيت توجيه الشبكة بعد onAvailable
+            outer@ for (attempt in 0 until 5) {
+                if (attempt > 0) delay(900L)
+                for (ip in candidates) {
+                    val candidate = CloneTransferClient(appContext, ip, port, token)
+                    val ok = candidate.connectAndAuthenticate(peerName)
+                    if (ok) {
+                        connectedClient = candidate
+                        connectedIp = ip
+                        break@outer
+                    } else {
+                        candidate.close()
+                    }
+                }
+            }
+
+            if (connectedClient == null) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingCatalog = false,
+                        connectionError = "تعذّر الوصول لخادم الهاتف القديم. تأكد من تعطيل VPN وقرب الهاتفين ثم أعد المحاولة."
+                    )
+                }
+                return@launch
+            }
+
+            transferClient = connectedClient
+            orchestrator = CloneOrchestrator(appContext, connectedClient)
+
+            clientProgressJob?.cancel()
+            clientProgressJob = viewModelScope.launch {
+                connectedClient.progressState.collect { progress ->
+                    _uiState.update { it.copy(transferProgress = progress) }
+                }
+            }
+
+            try {
+                val summary = connectedClient.fetchDeviceSummary()
+                val apps = connectedClient.fetchAppCatalog()
+                val nonEmptyCategories = summary.categories
+                    .filter { it.itemCount > 0 }
+                    .map { it.category }
+                    .toSet()
+
+                _uiState.update {
+                    it.copy(
+                        isLoadingCatalog = false,
+                        activeConnectionHostIp = connectedIp,
+                        activeConnectionPort = port,
+                        activeConnectionToken = token,
+                        remoteSummary = summary,
+                        remoteApps = apps,
+                        selectedCategories = nonEmptyCategories,
+                        selectedAppPackages = apps.map { app -> app.packageName }.toSet(),
+                        receiverFreeBytes = queryFreeStorageBytes(),
+                        currentScreen = ScreenRoute.RECEIVER_PICKER
+                    )
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed fetching catalog", e)
+                _uiState.update {
+                    it.copy(
+                        isLoadingCatalog = false,
+                        connectionError = "فشل قراءة بيانات الهاتف القديم: ${e.localizedMessage}"
+                    )
+                }
+            }
+        }
+    }
+
+    // ==================== اختيار الفئات والتطبيقات ====================
+
+    fun toggleCategory(category: DataCategory) {
+        _uiState.update { state ->
+            val updated = state.selectedCategories.toMutableSet()
+            if (category in updated) updated.remove(category) else updated.add(category)
+            state.copy(selectedCategories = updated)
+        }
+    }
+
+    fun toggleAppSelection(packageName: String) {
+        _uiState.update { state ->
+            val updated = state.selectedAppPackages.toMutableSet()
+            if (packageName in updated) updated.remove(packageName) else updated.add(packageName)
+            val updatedCats = state.selectedCategories.toMutableSet()
+            if (updated.isEmpty()) updatedCats.remove(DataCategory.APPS) else updatedCats.add(DataCategory.APPS)
+            state.copy(selectedAppPackages = updated, selectedCategories = updatedCats)
+        }
+    }
+
+    fun setAllAppsSelected(selectAll: Boolean) {
+        _uiState.update { state ->
+            val pkgs = if (selectAll) state.remoteApps.map { it.packageName }.toSet() else emptySet()
+            val cats = state.selectedCategories.toMutableSet()
+            if (pkgs.isEmpty()) cats.remove(DataCategory.APPS) else cats.add(DataCategory.APPS)
+            state.copy(selectedAppPackages = pkgs, selectedCategories = cats)
+        }
+    }
+
+    fun rememberPreviousDefaultSmsPackage() {
+        val currentDefault = DefaultSmsRoleHelper.getCurrentDefaultSmsPackage(appContext)
+        if (!currentDefault.isNullOrBlank() && currentDefault != appContext.packageName) {
+            _uiState.update { it.copy(previousDefaultSmsPackage = currentDefault) }
+        }
+    }
+
+    fun calculateSelectedBytes(): Long {
+        val state = _uiState.value
+        val summary = state.remoteSummary ?: return 0L
+        var sum = 0L
+        for (cat in state.selectedCategories) {
+            sum += if (cat == DataCategory.APPS) {
+                state.remoteApps.filter { it.packageName in state.selectedAppPackages }.sumOf { it.totalSizeBytes }
+            } else {
+                summary.categories.firstOrNull { it.category == cat }?.totalBytes ?: 0L
+            }
+        }
+        return sum
+    }
+
+    // ==================== تنفيذ خطة الاستنساخ ====================
+
+    fun startCloningExecution() {
+        val currentOrchestrator = orchestrator ?: return
+        val state = _uiState.value
+        val chosenCategories = state.selectedCategories
+        if (chosenCategories.isEmpty()) return
+
+        val chosenApps = if (DataCategory.APPS in chosenCategories) {
+            state.remoteApps.filter { it.packageName in state.selectedAppPackages }
+        } else {
+            emptyList()
+        }
+
+        val usedSmsRole = DataCategory.SMS in chosenCategories && DefaultSmsRoleHelper.isDefaultSmsApp(appContext)
+
+        _uiState.update {
+            it.copy(
+                currentScreen = ScreenRoute.TRANSFER_PROGRESS,
+                shouldPromptRestoreSmsApp = usedSmsRole
+            )
+        }
+
+        activeTransferJob?.cancel()
+        activeTransferJob = viewModelScope.launch {
+            try {
+                val report = currentOrchestrator.executeClonePlan(
+                    selectedCategories = chosenCategories,
+                    selectedApps = chosenApps
+                )
+                val installItems = report.pendingInstallApps.map { bundle ->
+                    AppInstallUiItem(
+                        packageName = bundle.item.packageName,
+                        appName = bundle.item.appName,
+                        versionName = bundle.item.versionName,
+                        sizeBytes = bundle.item.totalSizeBytes,
+                        isSplitApk = bundle.item.isSplitApk
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        finalReport = report,
+                        appInstallQueue = installItems,
+                        currentScreen = ScreenRoute.COMPLETION_REPORT
+                    )
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Cloning failed", e)
+                _uiState.update {
+                    it.copy(
+                        transferProgress = it.transferProgress.copy(
+                            isRunning = false,
+                            errorMessage = e.localizedMessage ?: "حدث خطأ غير متوقع أثناء النقل"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelOngoingTransfer() {
+        viewModelScope.launch {
+            activeTransferJob?.cancel()
+            when (_uiState.value.role) {
+                AppRole.SENDER -> httpServer?.broadcastCancel()
+                AppRole.RECEIVER -> transferClient?.cancelTransfer()
+                AppRole.NONE -> Unit
+            }
+            returnToHome()
+        }
+    }
+
+    // ==================== تثبيت التطبيقات القياسي المتسلسل ====================
+
+    fun installSingleApp(packageName: String, onConfirmIntent: (Intent) -> Unit) {
+        val currentOrchestrator = orchestrator ?: return
+        val bundle = _uiState.value.finalReport?.pendingInstallApps
+            ?.firstOrNull { it.item.packageName == packageName } ?: return
+
+        viewModelScope.launch {
+            updateAppStatus(packageName, AppInstallStatus.INSTALLING, null)
+            val outcome = currentOrchestrator.installDownloadedApp(bundle, onConfirmIntent)
+            when (outcome) {
+                is InstallOutcome.Installed -> updateAppStatus(packageName, AppInstallStatus.INSTALLED, null)
+                is InstallOutcome.Failed -> updateAppStatus(packageName, AppInstallStatus.FAILED, outcome.reason)
+            }
+        }
+    }
+
+    fun installAllPendingAppsSequentially(onConfirmIntent: (Intent) -> Unit) {
+        val currentOrchestrator = orchestrator ?: return
+        val bundles = _uiState.value.finalReport?.pendingInstallApps.orEmpty()
+        if (bundles.isEmpty() || _uiState.value.isBatchInstalling) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBatchInstalling = true) }
+            try {
+                for (bundle in bundles) {
+                    val pkg = bundle.item.packageName
+                    val currentStatus = _uiState.value.appInstallQueue
+                        .firstOrNull { it.packageName == pkg }?.status
+                    if (currentStatus == AppInstallStatus.INSTALLED) continue
+
+                    updateAppStatus(pkg, AppInstallStatus.INSTALLING, null)
+                    val outcome = currentOrchestrator.installDownloadedApp(bundle, onConfirmIntent)
+                    when (outcome) {
+                        is InstallOutcome.Installed -> updateAppStatus(pkg, AppInstallStatus.INSTALLED, null)
+                        is InstallOutcome.Failed -> updateAppStatus(pkg, AppInstallStatus.FAILED, outcome.reason)
+                    }
+                    delay(350L)
+                }
+            } finally {
+                _uiState.update { it.copy(isBatchInstalling = false) }
+            }
+        }
+    }
+
+    private fun updateAppStatus(pkg: String, status: AppInstallStatus, reason: String?) {
+        _uiState.update { state ->
+            state.copy(
+                appInstallQueue = state.appInstallQueue.map { item ->
+                    if (item.packageName == pkg) item.copy(status = status, errorReason = reason) else item
+                }
+            )
+        }
+    }
+
+    // ==================== إنهاء الجلسة والتنظيف ====================
+
+    fun returnToHome() {
+        cleanupSession()
+        _uiState.update {
+            PhoneCloneUiState(
+                currentScreen = ScreenRoute.HOME,
+                role = AppRole.NONE,
+                isDarkTheme = it.isDarkTheme,
+                isVpnWarningVisible = NetworkUtils.isVpnActive(appContext),
+                receiverFreeBytes = queryFreeStorageBytes()
+            )
+        }
+    }
+
+    private fun cleanupSession() {
+        activeTransferJob?.cancel()
+        hotspotObserverJob?.cancel()
+        serverProgressJob?.cancel()
+        wifiObserverJob?.cancel()
+        clientProgressJob?.cancel()
+
+        runCatching { httpServer?.stop() }
+        httpServer = null
+
+        runCatching { transferClient?.close() }
+        transferClient = null
+
+        runCatching { orchestrator?.cleanupTempFiles() }
+        orchestrator = null
+
+        runCatching { hotspotManager.stopHotspot() }
+        runCatching { wifiConnector.disconnect() }
+        runCatching { TransferForegroundService.stop(appContext) }
+    }
+
+    private fun queryFreeStorageBytes(): Long {
+        return runCatching {
+            val stat = StatFs(Environment.getExternalStorageDirectory().path)
+            stat.availableBlocksLong * stat.blockSizeLong
+        }.getOrDefault(0L)
+    }
+
+    override fun onCleared() {
+        cleanupSession()
+        super.onCleared()
+    }
+
+    companion object {
+        private const val TAG = "PhoneCloneViewModel"
+    }
+}
