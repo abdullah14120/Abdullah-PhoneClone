@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- الهاتف الخلفي (القديم) -->
+    <path
+        android:fillColor="#B3E0E7FF"
+        android:pathData="M30,30 h22 a5,5 0 0,1 5,5 v34 a5,5 0 0,1 -5,5 h-22 a5,5 0 0,1 -5,-5 v-34 a5,5 0 0,1 5,-5 z" />
+
+    <!-- شاشة الهاتف الخلفي -->
+    <path
+        android:fillColor="#FF1E1B4B"
+        android:pathData="M31,36 h20 v28 h-20 z" />
+
+    <!-- الهاتف الأمامي (الجديد) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M56,34 h22 a5,5 0 0,1 5,5 v34 a5,5 0 0,1 -5,5 h-22 a5,5 0 0,1 -5,-5 v-34 a5,5 0 0,1 5,-5 z" />
+
+    <!-- شاشة الهاتف الأمامي -->
+    <path
+        android:fillColor="#FF0F172A"
+        android:pathData="M57,40 h20 v28 h-20 z" />
+
+    <!-- سهم النقل السريع بين الهاتفين -->
+    <path
+        android:fillColor="#FF22D3EE"
+        android:pathData="M43,52 h15 v-4.5 l8.5,7.5 -8.5,7.5 v-4.5 h-15 z" />
+</vector>
