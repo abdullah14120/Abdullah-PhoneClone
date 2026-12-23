@@ -21,6 +21,14 @@
         android:required="false" />
     <uses-permission android:name="android.permission.CAMERA" />
 
+    <!-- دعم النقل السلكي عبر كابل USB-C (AOA Host / Accessory) -->
+    <uses-feature
+        android:name="android.hardware.usb.host"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.usb.accessory"
+        android:required="false" />
+
     <!-- التخزين والوسائط والمستندات (Android 8 - Android 16) -->
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
@@ -80,6 +88,25 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- التقاط توصيل كابل USB-C بوضع AOA تلقائياً -->
+        <activity
+            android:name=".core.usb.UsbAccessoryAttachedActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"
+                android:resource="@xml/accessory_device_filter" />
+        </activity>
+
+        <!-- مستقبل صريح لصلاحية USB متوافق مع Android 14/15/16 -->
+        <receiver
+            android:name=".core.usb.UsbPermissionReceiver"
+            android:exported="false" />
 
         <!-- خدمة نقطة الاتصال المحلية في عملية معزولة لضمان تحرير الـ Hotspot تماماً -->
         <service
