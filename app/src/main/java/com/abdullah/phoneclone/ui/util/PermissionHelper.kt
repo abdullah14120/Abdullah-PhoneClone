@@ -4,11 +4,14 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 
 object PermissionHelper {
 
@@ -47,6 +50,20 @@ object PermissionHelper {
         return requiredRuntimePermissions(forReceiver).filter { perm ->
             ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
         }.toTypedArray()
+    }
+
+    fun isLocationEnabled(context: Context): Boolean {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return true
+        return LocationManagerCompat.isLocationEnabled(lm)
+    }
+
+    fun createLocationSettingsIntent(): Intent {
+        return Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+    }
+
+    fun isWifiEnabled(context: Context): Boolean {
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return true
+        return wm.isWifiEnabled
     }
 
     fun hasAllFilesAccess(): Boolean {
