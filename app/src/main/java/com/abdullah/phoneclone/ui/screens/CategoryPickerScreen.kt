@@ -24,11 +24,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.FilterNone
+import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +62,7 @@ import com.abdullah.phoneclone.core.protocol.AppCatalogItem
 import com.abdullah.phoneclone.core.protocol.CategorySummary
 import com.abdullah.phoneclone.core.protocol.DataCategory
 import com.abdullah.phoneclone.core.protocol.DeviceSummary
+import com.abdullah.phoneclone.core.resume.TransferCheckpoint
 import com.abdullah.phoneclone.ui.components.CategoryIconBadge
 import com.abdullah.phoneclone.ui.components.GradientPrimaryButton
 import com.abdullah.phoneclone.ui.components.categoryAccentColor
@@ -77,6 +82,11 @@ fun CategoryPickerScreen(
     serverHostIp: String,
     serverPort: Int,
     sessionToken: String,
+    resumableCheckpoint: TransferCheckpoint?,
+    skipExistingDuplicates: Boolean,
+    onToggleSkipDuplicates: () -> Unit,
+    onResumeCheckpoint: () -> Unit,
+    onDismissCheckpoint: () -> Unit,
     onToggleCategory: (DataCategory) -> Unit,
     onToggleApp: (String) -> Unit,
     onSetAllAppsSelected: (Boolean) -> Unit,
@@ -124,6 +134,39 @@ fun CategoryPickerScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+
+                // شارة تخطي المكرر الذكية
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (skipExistingDuplicates) {
+                        CloneColors.CyanAccent.copy(alpha = 0.16f)
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (skipExistingDuplicates) CloneColors.CyanAccent.copy(alpha = 0.55f) else extended.cardBorder
+                    ),
+                    onClick = onToggleSkipDuplicates
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FilterNone,
+                            contentDescription = null,
+                            tint = if (skipExistingDuplicates) extended.cyanAccent else extended.subtleText,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "تخطي المكرر",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (skipExistingDuplicates) extended.cyanAccent else extended.subtleText
+                        )
+                    }
                 }
             }
         },
@@ -186,6 +229,55 @@ fun CategoryPickerScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // شريط استئناف الجلسة السابقة (يظهر فقط عند وجود جلسة متوقفة لنفس الهاتف القديم)
+            if (resumableCheckpoint != null) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = CloneColors.IndigoPrimary.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, CloneColors.IndigoBright.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayCircleOutline,
+                                contentDescription = null,
+                                tint = CloneColors.IndigoBright,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "استئناف سابق",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${resumableCheckpoint.completedCount} مكتمل",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = extended.subtleText
+                                )
+                            }
+                            TextButton(onClick = onDismissCheckpoint) {
+                                Text("جديد", color = extended.subtleText)
+                            }
+                            FilledTonalButton(
+                                onClick = onResumeCheckpoint,
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Text("استئناف", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
             items(remoteSummary.categories, key = { it.category.name }) { catInfo ->
                 val isSelected = catInfo.category in selectedCategories
                 val isAppCategory = catInfo.category == DataCategory.APPS
