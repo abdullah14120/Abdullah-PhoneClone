@@ -1,6 +1,7 @@
 package com.abdullah.phoneclone
 
 import android.content.Intent
+import android.hardware.usb.UsbManager
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -14,16 +15,23 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.abdullah.phoneclone.core.data.DefaultSmsRoleHelper
 import com.abdullah.phoneclone.core.protocol.DataCategory
+import com.abdullah.phoneclone.core.usb.UsbAccessoryAttachedActivity
 import com.abdullah.phoneclone.ui.screens.CategoryPickerScreen
 import com.abdullah.phoneclone.ui.screens.CompletionReportScreen
 import com.abdullah.phoneclone.ui.screens.HomeScreen
 import com.abdullah.phoneclone.ui.screens.ReceiverScanScreen
 import com.abdullah.phoneclone.ui.screens.SenderScreen
 import com.abdullah.phoneclone.ui.screens.TransferProgressScreen
+import com.abdullah.phoneclone.ui.screens.UsbConnectScreen
 import com.abdullah.phoneclone.ui.theme.PhoneCloneTheme
 import com.abdullah.phoneclone.ui.util.PermissionHelper
 import com.abdullah.phoneclone.ui.viewmodel.AppRole
@@ -35,8 +43,11 @@ class MainActivity : ComponentActivity() {
     private val viewModel: PhoneCloneViewModel by viewModels()
 
     private var pendingRoleAfterPermissions: AppRole = AppRole.NONE
+    private var pendingUseUsbAfterPermissions: Boolean = false
     private var pendingStartCloneAfterSmsRole: Boolean = false
     private var pendingInstallAction: (() -> Unit)? = null
+
+    private var showUsbRoleDialog by mutableStateOf(false)
 
     private val runtimePermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -80,6 +91,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleIncomingUsbIntent(intent)
 
         setContent {
             val state by viewModel.uiState.collectAsState()
@@ -138,6 +150,14 @@ class MainActivity : ComponentActivity() {
                             onBack = viewModel::returnToHome
                         )
 
+                        ScreenRoute.USB_CONNECT -> UsbConnectScreen(
+                            role = state.role,
+                            usbLinkState = state.usbLinkState,
+                            usbBridgeState = state.usbBridgeState,
+                            onRetry = { viewModel.startUsbFlow(state.role) },
+                            onBack = viewModel::returnToHome
+                        )
+
                         ScreenRoute.RECEIVER_PICKER -> {
                             val summary = state.remoteSummary
                             if (summary != null) {
@@ -193,8 +213,43 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
+
+                // حوار سريع لاختيار الدور عند توصيل كابل USB-C من الشاشة الرئيسية
+                if (showUsbRoleDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showUsbRoleDialog = false },
+                        title = { Text("تم توصيل كابل USB-C") },
+                        text = { Text("اختر دور هذا الهاتف لبدء النقل السلكي السريع:") },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    showUsbRoleDialog = false
+                                    requestPermissionsThenStart(AppRole.RECEIVER, useUsb = true)
+                                }
+                            ) {
+                                Text("الهاتف الجديد (المستقبِل)")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = {
+                                    showUsbRoleDialog = false
+                                    requestPermissionsThenStart(AppRole.SENDER, useUsb = true)
+                                }
+                            ) {
+                                Text("الهاتف القديم (المرسِل)")
+                            }
+                        }
+                    )
+                }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingUsbIntent(intent)
     }
 
     override fun onResume() {
@@ -202,10 +257,25 @@ class MainActivity : ComponentActivity() {
         viewModel.refreshEnvironmentChecks()
     }
 
-    private fun requestPermissionsThenStart(role: AppRole) {
+    private fun handleIncomingUsbIntent(intent: Intent?) {
+        val action = intent?.action ?: return
+        if (action == UsbAccessoryAttachedActivity.ACTION_OPEN_USB_MODE ||
+            action == UsbManager.ACTION_USB_ACCESSORY_ATTACHED
+        ) {
+            when (viewModel.uiState.value.currentScreen) {
+                ScreenRoute.SENDER_WAIT -> requestPermissionsThenStart(AppRole.SENDER, useUsb = true)
+                ScreenRoute.RECEIVER_SCAN -> requestPermissionsThenStart(AppRole.RECEIVER, useUsb = true)
+                ScreenRoute.HOME -> showUsbRoleDialog = true
+                else -> Unit
+            }
+        }
+    }
+
+    private fun requestPermissionsThenStart(role: AppRole, useUsb: Boolean = false) {
         pendingRoleAfterPermissions = role
-        val forReceiver = role == AppRole.RECEIVER
-        val missing = PermissionHelper.missingRuntimePermissions(this, forReceiver)
+        pendingUseUsbAfterPermissions = useUsb
+        val needCamera = role == AppRole.RECEIVER && !useUsb
+        val missing = PermissionHelper.missingRuntimePermissions(this, needCamera)
         if (missing.isNotEmpty()) {
             runtimePermissionsLauncher.launch(missing)
         } else {
@@ -227,12 +297,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchPendingRoleFlow() {
-        when (pendingRoleAfterPermissions) {
-            AppRole.SENDER -> viewModel.startSenderFlow()
-            AppRole.RECEIVER -> viewModel.startReceiverFlow()
+        val role = pendingRoleAfterPermissions
+        val useUsb = pendingUseUsbAfterPermissions
+        pendingRoleAfterPermissions = AppRole.NONE
+        pendingUseUsbAfterPermissions = false
+
+        when (role) {
+            AppRole.SENDER -> if (useUsb) viewModel.startUsbFlow(AppRole.SENDER) else viewModel.startSenderFlow()
+            AppRole.RECEIVER -> if (useUsb) viewModel.startUsbFlow(AppRole.RECEIVER) else viewModel.startReceiverFlow()
             AppRole.NONE -> Unit
         }
-        pendingRoleAfterPermissions = AppRole.NONE
     }
 
     private fun handleStartTransferWithSmsRoleCheck() {
