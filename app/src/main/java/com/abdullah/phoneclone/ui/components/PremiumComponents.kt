@@ -70,6 +70,7 @@ fun GlassCard(
     cornerRadius: Dp = 24.dp,
     borderColor: Color = LocalExtendedColors.current.cardBorder,
     containerColor: Color = MaterialTheme.colorScheme.surface,
+    contentPadding: Dp = 18.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -81,10 +82,10 @@ fun GlassCard(
         shape = shape,
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
-        tonalElevation = 2.dp
+        tonalElevation = 1.dp
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
+            modifier = Modifier.padding(contentPadding),
             content = content
         )
     }
@@ -102,19 +103,19 @@ fun GradientPrimaryButton(
     val brush = if (enabled) {
         Brush.horizontalGradient(gradientColors)
     } else {
-        Brush.horizontalGradient(listOf(Color.Gray.copy(alpha = 0.35f), Color.Gray.copy(alpha = 0.35f)))
+        Brush.horizontalGradient(listOf(Color.Gray.copy(alpha = 0.3f), Color.Gray.copy(alpha = 0.3f)))
     }
 
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(56.dp),
+        modifier = modifier.height(54.dp),
         shape = RoundedCornerShape(18.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = Color.Transparent,
             disabledContainerColor = Color.Transparent,
             contentColor = Color.White,
-            disabledContentColor = Color.White.copy(alpha = 0.5f)
+            disabledContentColor = Color.White.copy(alpha = 0.45f)
         ),
         contentPadding = PaddingValues(0.dp)
     ) {
@@ -134,7 +135,7 @@ fun GradientPrimaryButton(
                         contentDescription = null,
                         modifier = Modifier.size(20.dp)
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                 }
                 Text(
                     text = text,
@@ -173,16 +174,16 @@ fun AnimatedRadarPulse(
     )
 
     Box(
-        modifier = modifier.size(160.dp),
+        modifier = modifier.size(164.dp),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val maxRadius = size.minDimension / 2f
             listOf(progress1, progress2).forEach { p ->
                 drawCircle(
-                    color = accentColor.copy(alpha = (1f - p) * 0.45f),
-                    radius = maxRadius * (0.35f + 0.65f * p),
-                    style = Stroke(width = 3.dp.toPx())
+                    color = accentColor.copy(alpha = (1f - p) * 0.42f),
+                    radius = maxRadius * (0.34f + 0.66f * p),
+                    style = Stroke(width = 2.5.dp.toPx())
                 )
             }
         }
@@ -201,7 +202,7 @@ fun AnimatedRadarPulse(
                 imageVector = centerIcon,
                 contentDescription = null,
                 tint = Color.White,
-                modifier = Modifier.size(34.dp)
+                modifier = Modifier.size(32.dp)
             )
         }
     }
@@ -216,22 +217,21 @@ fun CircularTransferGauge(
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = progressFraction.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
         label = "gaugeProgress"
     )
     val trackColor = LocalExtendedColors.current.cardBorder.copy(alpha = 0.65f)
     val percent = (animatedProgress * 100f).toInt()
 
     Box(
-        modifier = modifier.size(230.dp),
+        modifier = modifier.size(236.dp),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize().padding(12.dp)) {
-            val strokePx = 16.dp.toPx()
+            val strokePx = 15.dp.toPx()
             val arcSize = Size(size.width - strokePx, size.height - strokePx)
             val topLeft = Offset(strokePx / 2f, strokePx / 2f)
 
-            // المسار الخلفي
             drawArc(
                 color = trackColor,
                 startAngle = 0f,
@@ -242,7 +242,6 @@ fun CircularTransferGauge(
                 style = Stroke(width = strokePx, cap = StrokeCap.Round)
             )
 
-            // المسار المتدرج النشط
             val sweep = 360f * animatedProgress
             if (sweep > 0.5f) {
                 drawArc(
@@ -268,15 +267,15 @@ fun CircularTransferGauge(
             Text(
                 text = "$percent%",
                 style = MaterialTheme.typography.displaySmall.copy(
-                    fontSize = 42.sp,
+                    fontSize = 44.sp,
                     fontWeight = FontWeight.ExtraBold
                 ),
                 color = MaterialTheme.colorScheme.onBackground
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
             Surface(
                 shape = RoundedCornerShape(50),
-                color = CloneColors.CyanAccent.copy(alpha = 0.16f)
+                color = CloneColors.CyanAccent.copy(alpha = 0.14f)
             ) {
                 Text(
                     text = FormatUtils.formatSpeed(speedBytesPerSec),
@@ -288,7 +287,7 @@ fun CircularTransferGauge(
             if (etaSeconds > 0L) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "المتبقي: ${FormatUtils.formatEta(etaSeconds)}",
+                    text = FormatUtils.formatEta(etaSeconds),
                     style = MaterialTheme.typography.labelMedium,
                     color = LocalExtendedColors.current.subtleText
                 )
@@ -298,28 +297,28 @@ fun CircularTransferGauge(
 }
 
 @Composable
-fun VpnWarningBanner(modifier: Modifier = Modifier) {
+fun VpnWarningChip(modifier: Modifier = Modifier) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier,
+        shape = RoundedCornerShape(50),
         color = CloneColors.AmberWarning.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, CloneColors.AmberWarning.copy(alpha = 0.45f))
+        border = BorderStroke(1.dp, CloneColors.AmberWarning.copy(alpha = 0.4f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = Icons.Rounded.VpnKey,
                 contentDescription = null,
                 tint = LocalExtendedColors.current.warning,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(15.dp)
             )
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "تم اكتشاف VPN نشط. يُنصح بإيقافه مؤقتاً لضمان أعلى سرعة وثبات أثناء الربط المحلي.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
+                text = "VPN نشط",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = LocalExtendedColors.current.warning
             )
         }
     }
@@ -350,14 +349,14 @@ fun categoryAccentColor(category: DataCategory): Color = when (category) {
 @Composable
 fun CategoryIconBadge(
     category: DataCategory,
-    size: Dp = 44.dp
+    size: Dp = 42.dp
 ) {
     val accent = categoryAccentColor(category)
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(14.dp))
-            .background(accent.copy(alpha = 0.16f)),
+            .clip(RoundedCornerShape(13.dp))
+            .background(accent.copy(alpha = 0.15f)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
