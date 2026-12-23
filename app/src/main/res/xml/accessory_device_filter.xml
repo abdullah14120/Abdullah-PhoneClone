@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <usb-accessory
+        manufacturer="com.abdullah.phoneclone"
+        model="PHONECLONE_USB"
+        version="1.0" />
+</resources>
