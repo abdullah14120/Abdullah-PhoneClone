@@ -418,7 +418,7 @@ class CloneOrchestrator(
                 )
             }
             retrySuccessPerCat[category] = ok
-            remainingFailedMedia.addAll(items.filter { it.id !in succeededItems })
+            remainingFailedMedia.addAll(items.filter { !succeededItems.containsKey(it.id) })
         }
 
         if (retryApps.isNotEmpty() && !client.progressState.value.isCancelled) {
