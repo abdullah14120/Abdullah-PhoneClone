@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Environment
 import android.os.StatFs
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -19,6 +20,7 @@ import com.abdullah.phoneclone.core.network.NetworkUtils
 import com.abdullah.phoneclone.core.network.TransferForegroundService
 import com.abdullah.phoneclone.core.network.WifiConnectState
 import com.abdullah.phoneclone.core.network.WifiConnector
+import com.abdullah.phoneclone.core.prefs.AppPreferences
 import com.abdullah.phoneclone.core.protocol.AppCatalogItem
 import com.abdullah.phoneclone.core.protocol.DataCategory
 import com.abdullah.phoneclone.core.protocol.DeviceSummary
@@ -27,6 +29,7 @@ import com.abdullah.phoneclone.core.qr.QrCodeGenerator
 import com.abdullah.phoneclone.core.qr.QrPayload
 import com.abdullah.phoneclone.core.resume.TransferCheckpoint
 import com.abdullah.phoneclone.core.resume.TransferCheckpointStore
+import com.abdullah.phoneclone.core.resume.TransferHistoryRecord
 import com.abdullah.phoneclone.core.server.CloneHttpServer
 import com.abdullah.phoneclone.core.server.CloneTransferClient
 import com.abdullah.phoneclone.core.usb.UsbAoaManager
@@ -50,6 +53,7 @@ enum class ConnectionMode { WIFI, USB }
 
 enum class ScreenRoute {
     HOME,
+    HISTORY,
     SENDER_WAIT,
     RECEIVER_SCAN,
     USB_CONNECT,
@@ -109,13 +113,15 @@ data class PhoneCloneUiState(
     val selectedAppPackages: Set<String> = emptySet(),
     val receiverFreeBytes: Long = 0L,
 
-    // Smart Resume & Incremental Sync
+    // Smart Resume, Incremental Sync & History (Room)
     val resumableCheckpoint: TransferCheckpoint? = null,
     val skipExistingDuplicates: Boolean = true,
+    val historyRecords: List<TransferHistoryRecord> = emptyList(),
 
-    // Default SMS Role
+    // Default SMS Role (persisted in DataStore)
     val previousDefaultSmsPackage: String? = null,
     val shouldPromptRestoreSmsApp: Boolean = false,
+    val isCurrentlyDefaultSmsApp: Boolean = false,
 
     // Transfer Progress
     val transferProgress: TransferProgressState = TransferProgressState(),
@@ -133,6 +139,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
     private val wifiConnector = WifiConnector(appContext)
     private val usbAoaManager = UsbAoaManager(appContext)
     private val checkpointStore = TransferCheckpointStore(appContext)
+    private val preferences = AppPreferences(appContext)
 
     private var httpServer: CloneHttpServer? = null
     private var transferClient: CloneTransferClient? = null
@@ -147,30 +154,93 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
     private var usbObserverJob: Job? = null
     private var usbBridgeObserverJob: Job? = null
 
+    private var senderTransferStartedAtMs: Long = 0L
+    private var senderHistoryLogged: Boolean = false
+
     private val _uiState = MutableStateFlow(
         PhoneCloneUiState(
             isVpnWarningVisible = NetworkUtils.isVpnActive(appContext),
+            isCurrentlyDefaultSmsApp = DefaultSmsRoleHelper.isDefaultSmsApp(appContext),
             receiverFreeBytes = queryFreeStorageBytes()
         )
     )
     val uiState: StateFlow<PhoneCloneUiState> = _uiState.asStateFlow()
 
+    init {
+        // استرجاع تفضيلات DataStore بشكل مستمر
+        viewModelScope.launch {
+            preferences.prefsFlow.collect { prefs ->
+                val mode = runCatching { ConnectionMode.valueOf(prefs.connectionModeName) }
+                    .getOrDefault(ConnectionMode.WIFI)
+                _uiState.update { state ->
+                    state.copy(
+                        isDarkTheme = prefs.isDarkTheme,
+                        connectionMode = if (state.currentScreen == ScreenRoute.HOME) mode else state.connectionMode,
+                        skipExistingDuplicates = prefs.skipExistingDuplicates,
+                        previousDefaultSmsPackage = prefs.previousDefaultSmsPackage,
+                        shouldPromptRestoreSmsApp = prefs.pendingRestoreSmsApp &&
+                            DefaultSmsRoleHelper.isDefaultSmsApp(appContext)
+                    )
+                }
+            }
+        }
+
+        // مراقبة سجل النقل من Room SQLite
+        viewModelScope.launch {
+            checkpointStore.observeHistory().collect { records ->
+                _uiState.update { it.copy(historyRecords = records) }
+            }
+        }
+
+        // تنظيف العناصر المنتهية الصلاحية في الخلفية
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { checkpointStore.pruneExpired() }
+        }
+    }
+
     fun toggleTheme() {
-        _uiState.update { it.copy(isDarkTheme = !it.isDarkTheme) }
+        val next = !_uiState.value.isDarkTheme
+        _uiState.update { it.copy(isDarkTheme = next) }
+        viewModelScope.launch { preferences.setDarkTheme(next) }
     }
 
     fun selectConnectionMode(mode: ConnectionMode) {
         _uiState.update { it.copy(connectionMode = mode) }
+        viewModelScope.launch { preferences.setConnectionMode(mode.name) }
     }
 
     fun toggleSkipDuplicates() {
-        _uiState.update { it.copy(skipExistingDuplicates = !it.skipExistingDuplicates) }
+        val next = !_uiState.value.skipExistingDuplicates
+        _uiState.update { it.copy(skipExistingDuplicates = next) }
+        viewModelScope.launch { preferences.setSkipDuplicates(next) }
+    }
+
+    fun openHistory() {
+        _uiState.update { it.copy(currentScreen = ScreenRoute.HISTORY) }
+    }
+
+    fun deleteHistoryRecord(sessionId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            checkpointStore.deleteHistoryItem(sessionId)
+        }
+    }
+
+    fun clearAllHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            checkpointStore.clearAllHistory()
+        }
     }
 
     fun refreshEnvironmentChecks() {
+        val isDefaultSms = DefaultSmsRoleHelper.isDefaultSmsApp(appContext)
+        if (!isDefaultSms && _uiState.value.shouldPromptRestoreSmsApp) {
+            viewModelScope.launch { preferences.setPendingRestoreSmsApp(false) }
+        }
         _uiState.update {
             it.copy(
                 isVpnWarningVisible = NetworkUtils.isVpnActive(appContext),
+                isCurrentlyDefaultSmsApp = isDefaultSms,
+                shouldPromptRestoreSmsApp = it.shouldPromptRestoreSmsApp && isDefaultSms,
                 receiverFreeBytes = queryFreeStorageBytes()
             )
         }
@@ -184,6 +254,9 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
 
     fun startSenderFlow() {
         cleanupSession()
+        senderTransferStartedAtMs = 0L
+        senderHistoryLogged = false
+
         _uiState.update {
             it.copy(
                 role = AppRole.SENDER,
@@ -239,6 +312,11 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         serverProgressJob?.cancel()
         serverProgressJob = viewModelScope.launch {
             server.progressState.collect { progress ->
+                if (progress.isRunning && senderTransferStartedAtMs == 0L) {
+                    senderTransferStartedAtMs = SystemClock.elapsedRealtime()
+                    senderHistoryLogged = false
+                }
+
                 _uiState.update { state ->
                     val nextScreen = when {
                         progress.isCompleted -> ScreenRoute.COMPLETION_REPORT
@@ -250,6 +328,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                         currentScreen = nextScreen
                     )
                 }
+
                 if (progress.isRunning) {
                     TransferForegroundService.updateProgress(
                         context = appContext,
@@ -259,6 +338,21 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 } else if (progress.isCompleted || progress.isCancelled) {
                     TransferForegroundService.stop(appContext)
+                    if (!senderHistoryLogged && senderTransferStartedAtMs > 0L) {
+                        senderHistoryLogged = true
+                        val elapsed = (SystemClock.elapsedRealtime() - senderTransferStartedAtMs).coerceAtLeast(1000L)
+                        val mode = _uiState.value.connectionMode.name
+                        viewModelScope.launch(Dispatchers.IO) {
+                            checkpointStore.recordSenderHistory(
+                                peerDeviceName = progress.peerDeviceName,
+                                connectionMode = mode,
+                                totalBytesTransferred = progress.transferredBytes,
+                                succeededItems = progress.completedItems.coerceAtLeast(progress.totalItems),
+                                durationMillis = elapsed,
+                                isCancelled = progress.isCancelled
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -358,6 +452,9 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
 
     fun startUsbFlow(role: AppRole) {
         cleanupSession()
+        senderTransferStartedAtMs = 0L
+        senderHistoryLogged = false
+
         _uiState.update {
             it.copy(
                 role = role,
@@ -528,7 +625,9 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
 
     fun dismissCheckpointAndStartFresh() {
         val summary = _uiState.value.remoteSummary ?: return
-        checkpointStore.clear(TransferCheckpointStore.deviceKey(summary))
+        viewModelScope.launch(Dispatchers.IO) {
+            checkpointStore.clearResumableForDevice(TransferCheckpointStore.deviceKey(summary))
+        }
         _uiState.update { it.copy(resumableCheckpoint = null) }
     }
 
@@ -563,6 +662,9 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         val currentDefault = DefaultSmsRoleHelper.getCurrentDefaultSmsPackage(appContext)
         if (!currentDefault.isNullOrBlank() && currentDefault != appContext.packageName) {
             _uiState.update { it.copy(previousDefaultSmsPackage = currentDefault) }
+            viewModelScope.launch {
+                preferences.savePreviousDefaultSmsPackage(currentDefault)
+            }
         }
     }
 
@@ -587,10 +689,6 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         val state = _uiState.value
         val checkpoint = if (useSavedCheckpoint) state.resumableCheckpoint else null
 
-        if (!useSavedCheckpoint) {
-            state.remoteSummary?.let { checkpointStore.clear(TransferCheckpointStore.deviceKey(it)) }
-        }
-
         val chosenCategories = checkpoint?.selectedCategories?.ifEmpty { state.selectedCategories }
             ?: state.selectedCategories
         if (chosenCategories.isEmpty()) return
@@ -605,6 +703,9 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         val usedSmsRole = DataCategory.SMS in chosenCategories && DefaultSmsRoleHelper.isDefaultSmsApp(appContext)
+        if (usedSmsRole) {
+            viewModelScope.launch { preferences.setPendingRestoreSmsApp(true) }
+        }
 
         _uiState.update {
             it.copy(
@@ -617,11 +718,19 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         activeTransferJob?.cancel()
         activeTransferJob = viewModelScope.launch {
             try {
+                if (!useSavedCheckpoint) {
+                    state.remoteSummary?.let {
+                        withContext(Dispatchers.IO) {
+                            checkpointStore.clearResumableForDevice(TransferCheckpointStore.deviceKey(it))
+                        }
+                    }
+                }
                 val report = currentOrchestrator.executeClonePlan(
                     selectedCategories = chosenCategories,
                     selectedApps = chosenApps,
                     resumeCheckpoint = checkpoint,
-                    skipExistingDuplicates = state.skipExistingDuplicates
+                    skipExistingDuplicates = state.skipExistingDuplicates,
+                    connectionModeName = state.connectionMode.name
                 )
                 applyCompletedReport(report)
             } catch (e: Exception) {
@@ -643,12 +752,13 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         val prevReport = _uiState.value.finalReport ?: return
         if (prevReport.totalFailedCount == 0) return
 
+        val modeName = _uiState.value.connectionMode.name
         _uiState.update { it.copy(currentScreen = ScreenRoute.TRANSFER_PROGRESS) }
 
         activeTransferJob?.cancel()
         activeTransferJob = viewModelScope.launch {
             try {
-                val updatedReport = currentOrchestrator.retryFailedOnly(prevReport)
+                val updatedReport = currentOrchestrator.retryFailedOnly(prevReport, modeName)
                 applyCompletedReport(updatedReport)
             } catch (e: Exception) {
                 Log.e(TAG, "Retry failed", e)
@@ -758,17 +868,20 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
     // ==================== Cleanup ====================
 
     fun returnToHome() {
-        val keepDark = _uiState.value.isDarkTheme
-        val keepMode = _uiState.value.connectionMode
-        val keepSkip = _uiState.value.skipExistingDuplicates
+        val snapshot = _uiState.value
         cleanupSession()
         _uiState.update {
             PhoneCloneUiState(
                 currentScreen = ScreenRoute.HOME,
                 role = AppRole.NONE,
-                connectionMode = keepMode,
-                isDarkTheme = keepDark,
-                skipExistingDuplicates = keepSkip,
+                connectionMode = snapshot.connectionMode,
+                isDarkTheme = snapshot.isDarkTheme,
+                skipExistingDuplicates = snapshot.skipExistingDuplicates,
+                historyRecords = snapshot.historyRecords,
+                previousDefaultSmsPackage = snapshot.previousDefaultSmsPackage,
+                shouldPromptRestoreSmsApp = snapshot.shouldPromptRestoreSmsApp &&
+                    DefaultSmsRoleHelper.isDefaultSmsApp(appContext),
+                isCurrentlyDefaultSmsApp = DefaultSmsRoleHelper.isDefaultSmsApp(appContext),
                 isVpnWarningVisible = NetworkUtils.isVpnActive(appContext),
                 receiverFreeBytes = queryFreeStorageBytes()
             )
