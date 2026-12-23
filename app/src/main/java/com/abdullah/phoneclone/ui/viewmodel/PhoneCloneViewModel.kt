@@ -67,6 +67,9 @@ data class PhoneCloneUiState(
     val isDarkTheme: Boolean = true,
     val isVpnWarningVisible: Boolean = false,
 
+    val usbLinkState: UsbLinkState = UsbLinkState.WaitingForCable,
+    val usbBridgeState: UsbBridgeState = UsbBridgeState.Idle,
+
     // حالة الهاتف القديم (المرسِل)
     val hotspotState: HotspotState = HotspotState.Idle,
     val qrPayload: QrPayload? = null,
@@ -123,6 +126,11 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
     private var wifiObserverJob: Job? = null
     private var clientProgressJob: Job? = null
     private var activeTransferJob: Job? = null
+
+    private val usbAoaManager = UsbAoaManager(appContext)
+    private var usbBridge: UsbTcpBridge? = null
+    private var usbObserverJob: Job? = null
+    private var usbBridgeObserverJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         PhoneCloneUiState(
@@ -581,6 +589,84 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun startUsbFlow(role: AppRole) {
+    cleanupSession()
+    _uiState.update {
+        it.copy(
+            role = role,
+            currentScreen = ScreenRoute.USB_CONNECT,
+            usbLinkState = UsbLinkState.WaitingForCable,
+            usbBridgeState = UsbBridgeState.Idle,
+            transferProgress = TransferProgressState()
+        )
+    }
+
+    usbObserverJob = viewModelScope.launch {
+        usbAoaManager.state.collect { linkState ->
+            _uiState.update { it.copy(usbLinkState = linkState) }
+            if (linkState is UsbLinkState.Connected && usbBridge == null) {
+                startUsbTcpBridge(linkState.transport, role)
+            }
+        }
+    }
+    usbAoaManager.startMonitoring()
+}
+
+private suspend fun startUsbTcpBridge(transport: UsbTransport, role: AppRole) {
+    withContext(Dispatchers.IO) {
+        val isSender = role == AppRole.SENDER
+        var serverPort = 0
+        var token = ""
+
+        if (isSender) {
+            token = QrPayload.generateToken()
+            val dataSource = LocalDataSourceProvider(appContext)
+            val server = CloneHttpServer(dataSource = dataSource, sessionToken = token)
+            serverPort = server.start()
+            httpServer = server
+
+            serverProgressJob?.cancel()
+            serverProgressJob = viewModelScope.launch {
+                server.progressState.collect { progress ->
+                    _uiState.update { state ->
+                        val nextScreen = when {
+                            progress.isCompleted -> ScreenRoute.COMPLETION_REPORT
+                            progress.isRunning -> ScreenRoute.TRANSFER_PROGRESS
+                            else -> state.currentScreen
+                        }
+                        state.copy(transferProgress = progress, currentScreen = nextScreen)
+                    }
+                }
+            }
+        }
+
+        val bridge = UsbTcpBridge(
+            transport = transport,
+            isSenderRole = isSender,
+            senderServerPort = serverPort,
+            sessionToken = token
+        )
+        usbBridge = bridge
+
+        usbBridgeObserverJob?.cancel()
+        usbBridgeObserverJob = viewModelScope.launch {
+            bridge.state.collect { bState ->
+                _uiState.update { it.copy(usbBridgeState = bState) }
+                if (bState is UsbBridgeState.ReceiverProxyReady) {
+                    authenticateAndLoadCatalog(
+                        hostIp = "127.0.0.1",
+                        fallbackIp = "127.0.0.1",
+                        port = bState.localProxyPort,
+                        token = bState.token,
+                        peerName = bState.peerDeviceName
+                    )
+                }
+            }
+        }
+        bridge.start()
+    }
+}
+
     // ==================== إنهاء الجلسة والتنظيف ====================
 
     fun returnToHome() {
@@ -602,6 +688,12 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         serverProgressJob?.cancel()
         wifiObserverJob?.cancel()
         clientProgressJob?.cancel()
+
+        usbObserverJob?.cancel()
+        usbBridgeObserverJob?.cancel()
+        runCatching { usbBridge?.close() }
+        usbBridge = null
+        runCatching { usbAoaManager.stopMonitoring() }
 
         runCatching { httpServer?.stop() }
         httpServer = null
