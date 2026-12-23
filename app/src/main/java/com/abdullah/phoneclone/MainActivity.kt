@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
     private var pendingRoleAfterPermissions: AppRole = AppRole.NONE
     private var pendingUseUsbAfterPermissions: Boolean = false
     private var pendingStartCloneAfterSmsRole: Boolean = false
+    private var pendingUseSavedCheckpoint: Boolean = false
     private var pendingInstallAction: (() -> Unit)? = null
 
     private var showUsbRoleDialog by mutableStateOf(false)
@@ -66,8 +67,10 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) {
         if (pendingStartCloneAfterSmsRole) {
+            val useResume = pendingUseSavedCheckpoint
             pendingStartCloneAfterSmsRole = false
-            viewModel.startCloningExecution()
+            pendingUseSavedCheckpoint = false
+            viewModel.startCloningExecution(useSavedCheckpoint = useResume)
         }
     }
 
@@ -186,10 +189,19 @@ class MainActivity : ComponentActivity() {
                                     serverHostIp = state.activeConnectionHostIp,
                                     serverPort = state.activeConnectionPort,
                                     sessionToken = state.activeConnectionToken,
+                                    resumableCheckpoint = state.resumableCheckpoint,
+                                    skipExistingDuplicates = state.skipExistingDuplicates,
+                                    onToggleSkipDuplicates = viewModel::toggleSkipDuplicates,
+                                    onResumeCheckpoint = {
+                                        handleStartTransferWithSmsRoleCheck(useSavedCheckpoint = true)
+                                    },
+                                    onDismissCheckpoint = viewModel::dismissCheckpointAndStartFresh,
                                     onToggleCategory = viewModel::toggleCategory,
                                     onToggleApp = viewModel::toggleAppSelection,
                                     onSetAllAppsSelected = viewModel::setAllAppsSelected,
-                                    onStartTransfer = { handleStartTransferWithSmsRoleCheck() },
+                                    onStartTransfer = {
+                                        handleStartTransferWithSmsRoleCheck(useSavedCheckpoint = false)
+                                    },
                                     onBack = viewModel::returnToHome
                                 )
                             }
@@ -208,6 +220,7 @@ class MainActivity : ComponentActivity() {
                             appInstallQueue = state.appInstallQueue,
                             isBatchInstalling = state.isBatchInstalling,
                             shouldPromptRestoreSmsApp = state.shouldPromptRestoreSmsApp,
+                            onRetryFailedOnly = viewModel::retryFailedItemsOnly,
                             onRestoreDefaultSmsApp = {
                                 val restoreIntent = DefaultSmsRoleHelper.createRestoreDefaultSmsIntent(
                                     state.previousDefaultSmsPackage
@@ -317,21 +330,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun handleStartTransferWithSmsRoleCheck() {
+    private fun handleStartTransferWithSmsRoleCheck(useSavedCheckpoint: Boolean) {
         val state = viewModel.uiState.value
-        val needsSmsRole = DataCategory.SMS in state.selectedCategories &&
-            !DefaultSmsRoleHelper.isDefaultSmsApp(this)
+        val cats = if (useSavedCheckpoint && state.resumableCheckpoint != null) {
+            state.resumableCheckpoint.selectedCategories
+        } else {
+            state.selectedCategories
+        }
 
+        val needsSmsRole = DataCategory.SMS in cats && !DefaultSmsRoleHelper.isDefaultSmsApp(this)
         if (needsSmsRole) {
             viewModel.rememberPreviousDefaultSmsPackage()
             val intent = DefaultSmsRoleHelper.createRequestDefaultSmsIntent(this)
             if (intent != null) {
                 pendingStartCloneAfterSmsRole = true
+                pendingUseSavedCheckpoint = useSavedCheckpoint
                 smsRoleLauncher.launch(intent)
                 return
             }
         }
-        viewModel.startCloningExecution()
+        viewModel.startCloningExecution(useSavedCheckpoint = useSavedCheckpoint)
     }
 
     private fun ensureInstallPermissionThen(action: () -> Unit) {
