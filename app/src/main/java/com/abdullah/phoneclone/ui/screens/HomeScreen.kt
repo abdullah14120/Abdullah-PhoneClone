@@ -23,8 +23,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Wifi
@@ -52,9 +54,12 @@ import com.abdullah.phoneclone.ui.viewmodel.ConnectionMode
 fun HomeScreen(
     isDarkTheme: Boolean,
     isVpnActive: Boolean,
+    showRestoreSmsChip: Boolean,
     connectionMode: ConnectionMode,
     onSelectConnectionMode: (ConnectionMode) -> Unit,
     onToggleTheme: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onRestoreDefaultSmsApp: () -> Unit,
     onSelectSender: () -> Unit,
     onSelectReceiver: () -> Unit
 ) {
@@ -66,7 +71,6 @@ fun HomeScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // توهّج علوي ناعم جداً يعطي عمقاً بصرياً راقياً
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -89,7 +93,7 @@ fun HomeScreen(
                 .padding(horizontal = 24.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // الشريط العلوي البسيط
+            // الشريط العلوي
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -130,6 +134,24 @@ fun HomeScreen(
                         border = BorderStroke(1.dp, extended.cardBorder)
                     ) {
                         IconButton(
+                            onClick = onOpenHistory,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.History,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, extended.cardBorder)
+                    ) {
+                        IconButton(
                             onClick = onToggleTheme,
                             modifier = Modifier.size(40.dp)
                         ) {
@@ -144,9 +166,37 @@ fun HomeScreen(
                 }
             }
 
+            if (showRestoreSmsChip) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = CloneColors.AmberWarning.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, CloneColors.AmberWarning.copy(alpha = 0.45f)),
+                    onClick = onRestoreDefaultSmsApp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Sms,
+                            contentDescription = null,
+                            tint = extended.warning,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(7.dp))
+                        Text(
+                            text = "استعادة تطبيق الرسائل",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = extended.warning
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.weight(0.55f))
 
-            // أيقونة الهوية المركزية الأنيقة
+            // الهوية المركزية
             Box(
                 modifier = Modifier
                     .size(84.dp)
@@ -179,7 +229,6 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.weight(0.6f))
 
-            // بطاقتان أيقونيتان فائقتا النظافة بدون نصوص شارحة
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -204,7 +253,6 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(22.dp))
 
-            // محوّل طريقة الاتصال الأنيق (Wi-Fi / USB-C)
             ConnectionModeSegmentedPill(
                 selected = connectionMode,
                 onSelect = onSelectConnectionMode
