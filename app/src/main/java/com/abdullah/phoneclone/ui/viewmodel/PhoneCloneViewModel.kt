@@ -25,6 +25,8 @@ import com.abdullah.phoneclone.core.protocol.DeviceSummary
 import com.abdullah.phoneclone.core.protocol.TransferProgressState
 import com.abdullah.phoneclone.core.qr.QrCodeGenerator
 import com.abdullah.phoneclone.core.qr.QrPayload
+import com.abdullah.phoneclone.core.resume.TransferCheckpoint
+import com.abdullah.phoneclone.core.resume.TransferCheckpointStore
 import com.abdullah.phoneclone.core.server.CloneHttpServer
 import com.abdullah.phoneclone.core.server.CloneTransferClient
 import com.abdullah.phoneclone.core.usb.UsbAoaManager
@@ -107,6 +109,10 @@ data class PhoneCloneUiState(
     val selectedAppPackages: Set<String> = emptySet(),
     val receiverFreeBytes: Long = 0L,
 
+    // Smart Resume & Incremental Sync
+    val resumableCheckpoint: TransferCheckpoint? = null,
+    val skipExistingDuplicates: Boolean = true,
+
     // Default SMS Role
     val previousDefaultSmsPackage: String? = null,
     val shouldPromptRestoreSmsApp: Boolean = false,
@@ -126,6 +132,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
     private val hotspotManager = HotspotManager(appContext)
     private val wifiConnector = WifiConnector(appContext)
     private val usbAoaManager = UsbAoaManager(appContext)
+    private val checkpointStore = TransferCheckpointStore(appContext)
 
     private var httpServer: CloneHttpServer? = null
     private var transferClient: CloneTransferClient? = null
@@ -154,6 +161,10 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
 
     fun selectConnectionMode(mode: ConnectionMode) {
         _uiState.update { it.copy(connectionMode = mode) }
+    }
+
+    fun toggleSkipDuplicates() {
+        _uiState.update { it.copy(skipExistingDuplicates = !it.skipExistingDuplicates) }
     }
 
     fun refreshEnvironmentChecks() {
@@ -267,6 +278,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                 isLoadingCatalog = false,
                 remoteSummary = null,
                 remoteApps = emptyList(),
+                resumableCheckpoint = null,
                 finalReport = null,
                 appInstallQueue = emptyList(),
                 receiverFreeBytes = queryFreeStorageBytes()
@@ -357,6 +369,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                 isLoadingCatalog = false,
                 remoteSummary = null,
                 remoteApps = emptyList(),
+                resumableCheckpoint = null,
                 finalReport = null,
                 appInstallQueue = emptyList(),
                 transferProgress = TransferProgressState(),
@@ -473,6 +486,9 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
             try {
                 val summary = connectedClient.fetchDeviceSummary()
                 val apps = connectedClient.fetchAppCatalog()
+                val deviceKey = TransferCheckpointStore.deviceKey(summary)
+                val savedCheckpoint = checkpointStore.load(deviceKey)
+
                 val nonEmptyCategories = summary.categories
                     .filter { it.itemCount > 0 }
                     .map { it.category }
@@ -486,8 +502,12 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                         activeConnectionToken = token,
                         remoteSummary = summary,
                         remoteApps = apps,
-                        selectedCategories = nonEmptyCategories,
-                        selectedAppPackages = apps.map { app -> app.packageName }.toSet(),
+                        resumableCheckpoint = savedCheckpoint,
+                        selectedCategories = savedCheckpoint?.selectedCategories?.intersect(nonEmptyCategories)
+                            ?.ifEmpty { nonEmptyCategories } ?: nonEmptyCategories,
+                        selectedAppPackages = savedCheckpoint?.selectedAppPackages
+                            ?.ifEmpty { apps.map { app -> app.packageName }.toSet() }
+                            ?: apps.map { app -> app.packageName }.toSet(),
                         receiverFreeBytes = queryFreeStorageBytes(),
                         currentScreen = ScreenRoute.RECEIVER_PICKER
                     )
@@ -504,7 +524,13 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    // ==================== Selection ====================
+    // ==================== Selection & Checkpoint Control ====================
+
+    fun dismissCheckpointAndStartFresh() {
+        val summary = _uiState.value.remoteSummary ?: return
+        checkpointStore.clear(TransferCheckpointStore.deviceKey(summary))
+        _uiState.update { it.copy(resumableCheckpoint = null) }
+    }
 
     fun toggleCategory(category: DataCategory) {
         _uiState.update { state ->
@@ -554,16 +580,26 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         return sum
     }
 
-    // ==================== Transfer Execution ====================
+    // ==================== Transfer Execution & Retry ====================
 
-    fun startCloningExecution() {
+    fun startCloningExecution(useSavedCheckpoint: Boolean = false) {
         val currentOrchestrator = orchestrator ?: return
         val state = _uiState.value
-        val chosenCategories = state.selectedCategories
+        val checkpoint = if (useSavedCheckpoint) state.resumableCheckpoint else null
+
+        if (!useSavedCheckpoint) {
+            state.remoteSummary?.let { checkpointStore.clear(TransferCheckpointStore.deviceKey(it)) }
+        }
+
+        val chosenCategories = checkpoint?.selectedCategories?.ifEmpty { state.selectedCategories }
+            ?: state.selectedCategories
         if (chosenCategories.isEmpty()) return
 
+        val chosenAppPkgs = checkpoint?.selectedAppPackages?.ifEmpty { state.selectedAppPackages }
+            ?: state.selectedAppPackages
+
         val chosenApps = if (DataCategory.APPS in chosenCategories) {
-            state.remoteApps.filter { it.packageName in state.selectedAppPackages }
+            state.remoteApps.filter { it.packageName in chosenAppPkgs }
         } else {
             emptyList()
         }
@@ -573,7 +609,8 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update {
             it.copy(
                 currentScreen = ScreenRoute.TRANSFER_PROGRESS,
-                shouldPromptRestoreSmsApp = usedSmsRole
+                shouldPromptRestoreSmsApp = usedSmsRole,
+                resumableCheckpoint = null
             )
         }
 
@@ -582,24 +619,11 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
             try {
                 val report = currentOrchestrator.executeClonePlan(
                     selectedCategories = chosenCategories,
-                    selectedApps = chosenApps
+                    selectedApps = chosenApps,
+                    resumeCheckpoint = checkpoint,
+                    skipExistingDuplicates = state.skipExistingDuplicates
                 )
-                val installItems = report.pendingInstallApps.map { bundle ->
-                    AppInstallUiItem(
-                        packageName = bundle.item.packageName,
-                        appName = bundle.item.appName,
-                        versionName = bundle.item.versionName,
-                        sizeBytes = bundle.item.totalSizeBytes,
-                        isSplitApk = bundle.item.isSplitApk
-                    )
-                }
-                _uiState.update {
-                    it.copy(
-                        finalReport = report,
-                        appInstallQueue = installItems,
-                        currentScreen = ScreenRoute.COMPLETION_REPORT
-                    )
-                }
+                applyCompletedReport(report)
             } catch (e: Exception) {
                 Log.e(TAG, "Cloning failed", e)
                 _uiState.update {
@@ -611,6 +635,56 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
             }
+        }
+    }
+
+    fun retryFailedItemsOnly() {
+        val currentOrchestrator = orchestrator ?: return
+        val prevReport = _uiState.value.finalReport ?: return
+        if (prevReport.totalFailedCount == 0) return
+
+        _uiState.update { it.copy(currentScreen = ScreenRoute.TRANSFER_PROGRESS) }
+
+        activeTransferJob?.cancel()
+        activeTransferJob = viewModelScope.launch {
+            try {
+                val updatedReport = currentOrchestrator.retryFailedOnly(prevReport)
+                applyCompletedReport(updatedReport)
+            } catch (e: Exception) {
+                Log.e(TAG, "Retry failed", e)
+                _uiState.update {
+                    it.copy(
+                        currentScreen = ScreenRoute.COMPLETION_REPORT,
+                        transferProgress = it.transferProgress.copy(
+                            isRunning = false,
+                            errorMessage = e.localizedMessage ?: "تعذّر إعادة المحاولة"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun applyCompletedReport(report: CloneFinalReport) {
+        val existingStatuses = _uiState.value.appInstallQueue.associateBy { it.packageName }
+        val installItems = report.pendingInstallApps.map { bundle ->
+            val old = existingStatuses[bundle.item.packageName]
+            AppInstallUiItem(
+                packageName = bundle.item.packageName,
+                appName = bundle.item.appName,
+                versionName = bundle.item.versionName,
+                sizeBytes = bundle.item.totalSizeBytes,
+                isSplitApk = bundle.item.isSplitApk,
+                status = old?.status ?: AppInstallStatus.PENDING,
+                errorReason = old?.errorReason
+            )
+        }
+        _uiState.update {
+            it.copy(
+                finalReport = report,
+                appInstallQueue = installItems,
+                currentScreen = ScreenRoute.COMPLETION_REPORT
+            )
         }
     }
 
@@ -686,6 +760,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
     fun returnToHome() {
         val keepDark = _uiState.value.isDarkTheme
         val keepMode = _uiState.value.connectionMode
+        val keepSkip = _uiState.value.skipExistingDuplicates
         cleanupSession()
         _uiState.update {
             PhoneCloneUiState(
@@ -693,6 +768,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                 role = AppRole.NONE,
                 connectionMode = keepMode,
                 isDarkTheme = keepDark,
+                skipExistingDuplicates = keepSkip,
                 isVpnWarningVisible = NetworkUtils.isVpnActive(appContext),
                 receiverFreeBytes = queryFreeStorageBytes()
             )
