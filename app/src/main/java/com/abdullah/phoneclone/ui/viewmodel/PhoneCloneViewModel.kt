@@ -283,28 +283,43 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
 
     private suspend fun launchServerAndGenerateQr(hsState: HotspotState.Running) {
         withContext(Dispatchers.IO) {
-            val token = QrPayload.generateToken()
-            val dataSource = LocalDataSourceProvider(appContext)
-            val server = CloneHttpServer(dataSource = dataSource, sessionToken = token)
-            val boundPort = server.start()
-            httpServer = server
+            try {
+                val token = QrPayload.generateToken()
+                val dataSource = LocalDataSourceProvider(appContext)
+                val server = CloneHttpServer(dataSource = dataSource, sessionToken = token)
+                val boundPort = server.start()
+                httpServer = server
 
-            val payload = QrPayload(
-                ssid = hsState.ssid,
-                password = hsState.password,
-                port = boundPort,
-                hostIp = hsState.hostIp,
-                token = token
-            )
-            val qrBitmap = QrCodeGenerator.generate(payload.encode(), sizePx = 760)
-
-            _uiState.update {
-                it.copy(
-                    qrPayload = payload,
-                    qrBitmap = qrBitmap
+                val payload = QrPayload(
+                    ssid = hsState.ssid,
+                    password = hsState.password,
+                    port = boundPort,
+                    hostIp = hsState.hostIp,
+                    token = token
                 )
+                val qrBitmap = QrCodeGenerator.generate(payload.encode(), sizePx = 760)
+                    ?: error("QR generation failed")
+
+                _uiState.update {
+                    it.copy(
+                        qrPayload = payload,
+                        qrBitmap = qrBitmap
+                    )
+                }
+                observeServerProgress(server)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed starting HTTP server or generating QR", e)
+                runCatching { httpServer?.stop() }
+                httpServer = null
+                _uiState.update {
+                    it.copy(
+                        hotspotState = HotspotState.Error(
+                            reasonCode = HotspotManager.REASON_UNKNOWN,
+                            message = "تعذّر تشغيل خادم النقل"
+                        )
+                    )
+                }
             }
-            observeServerProgress(server)
         }
     }
 
