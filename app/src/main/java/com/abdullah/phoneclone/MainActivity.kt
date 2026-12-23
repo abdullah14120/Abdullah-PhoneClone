@@ -35,6 +35,7 @@ import com.abdullah.phoneclone.ui.screens.UsbConnectScreen
 import com.abdullah.phoneclone.ui.theme.PhoneCloneTheme
 import com.abdullah.phoneclone.ui.util.PermissionHelper
 import com.abdullah.phoneclone.ui.viewmodel.AppRole
+import com.abdullah.phoneclone.ui.viewmodel.ConnectionMode
 import com.abdullah.phoneclone.ui.viewmodel.PhoneCloneViewModel
 import com.abdullah.phoneclone.ui.viewmodel.ScreenRoute
 
@@ -78,14 +79,14 @@ class MainActivity : ComponentActivity() {
         if (PermissionHelper.canInstallPackages(this)) {
             action?.invoke()
         } else {
-            Toast.makeText(this, "يجب السماح بتثبيت التطبيقات للمتابعة", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "يلزم إذن تثبيت التطبيقات", Toast.LENGTH_SHORT).show()
         }
     }
 
     private val packageInstallerConfirmLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        // النتيجة النهائية تصل عبر InstallResultReceiver -> AppInstallerBus
+        // النتيجة النهائية تصل عبر InstallResultReceiver
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -98,22 +99,15 @@ class MainActivity : ComponentActivity() {
 
             PhoneCloneTheme(darkTheme = state.isDarkTheme) {
                 BackHandler(enabled = state.currentScreen != ScreenRoute.HOME) {
-                    when (state.currentScreen) {
-                        ScreenRoute.TRANSFER_PROGRESS -> {
-                            Toast.makeText(
-                                this,
-                                "استخدم زر إلغاء النقل لإيقاف العملية بأمان",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                        else -> viewModel.returnToHome()
+                    if (state.currentScreen != ScreenRoute.TRANSFER_PROGRESS) {
+                        viewModel.returnToHome()
                     }
                 }
 
                 AnimatedContent(
                     targetState = state.currentScreen,
                     transitionSpec = {
-                        fadeIn(animationSpec = tween(260)) togetherWith fadeOut(animationSpec = tween(200))
+                        fadeIn(animationSpec = tween(240)) togetherWith fadeOut(animationSpec = tween(180))
                     },
                     label = "screenTransition"
                 ) { screen ->
@@ -121,9 +115,21 @@ class MainActivity : ComponentActivity() {
                         ScreenRoute.HOME -> HomeScreen(
                             isDarkTheme = state.isDarkTheme,
                             isVpnActive = state.isVpnWarningVisible,
+                            connectionMode = state.connectionMode,
+                            onSelectConnectionMode = viewModel::selectConnectionMode,
                             onToggleTheme = viewModel::toggleTheme,
-                            onSelectSender = { requestPermissionsThenStart(AppRole.SENDER) },
-                            onSelectReceiver = { requestPermissionsThenStart(AppRole.RECEIVER) }
+                            onSelectSender = {
+                                requestPermissionsThenStart(
+                                    role = AppRole.SENDER,
+                                    useUsb = state.connectionMode == ConnectionMode.USB
+                                )
+                            },
+                            onSelectReceiver = {
+                                requestPermissionsThenStart(
+                                    role = AppRole.RECEIVER,
+                                    useUsb = state.connectionMode == ConnectionMode.USB
+                                )
+                            }
                         )
 
                         ScreenRoute.SENDER_WAIT -> SenderScreen(
@@ -133,6 +139,7 @@ class MainActivity : ComponentActivity() {
                             isPasswordVisible = state.isPasswordVisible,
                             peerDeviceName = state.transferProgress.peerDeviceName,
                             onTogglePasswordVisibility = viewModel::togglePasswordVisibility,
+                            onSwitchToUsb = { viewModel.startUsbFlow(AppRole.SENDER) },
                             onRetry = viewModel::startSenderFlow,
                             onBack = viewModel::returnToHome
                         )
@@ -143,10 +150,11 @@ class MainActivity : ComponentActivity() {
                             isLoadingCatalog = state.isLoadingCatalog,
                             connectionError = state.connectionError,
                             onRequestCameraPermission = {
-                                requestPermissionsThenStart(AppRole.RECEIVER)
+                                requestPermissionsThenStart(AppRole.RECEIVER, useUsb = false)
                             },
                             onQrScanned = viewModel::onQrScanned,
                             onManualConnect = viewModel::connectManually,
+                            onSwitchToUsb = { viewModel.startUsbFlow(AppRole.RECEIVER) },
                             onBack = viewModel::returnToHome
                         )
 
@@ -154,6 +162,13 @@ class MainActivity : ComponentActivity() {
                             role = state.role,
                             usbLinkState = state.usbLinkState,
                             usbBridgeState = state.usbBridgeState,
+                            onSwitchToWifi = {
+                                if (state.role == AppRole.SENDER) {
+                                    viewModel.startSenderFlow()
+                                } else {
+                                    requestPermissionsThenStart(AppRole.RECEIVER, useUsb = false)
+                                }
+                            },
                             onRetry = { viewModel.startUsbFlow(state.role) },
                             onBack = viewModel::returnToHome
                         )
@@ -214,12 +229,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // حوار سريع لاختيار الدور عند توصيل كابل USB-C من الشاشة الرئيسية
                 if (showUsbRoleDialog) {
                     AlertDialog(
                         onDismissRequest = { showUsbRoleDialog = false },
-                        title = { Text("تم توصيل كابل USB-C") },
-                        text = { Text("اختر دور هذا الهاتف لبدء النقل السلكي السريع:") },
+                        title = { Text("USB-C") },
                         confirmButton = {
                             TextButton(
                                 onClick = {
@@ -227,7 +240,7 @@ class MainActivity : ComponentActivity() {
                                     requestPermissionsThenStart(AppRole.RECEIVER, useUsb = true)
                                 }
                             ) {
-                                Text("الهاتف الجديد (المستقبِل)")
+                                Text("الهاتف الجديد")
                             }
                         },
                         dismissButton = {
@@ -237,7 +250,7 @@ class MainActivity : ComponentActivity() {
                                     requestPermissionsThenStart(AppRole.SENDER, useUsb = true)
                                 }
                             ) {
-                                Text("الهاتف القديم (المرسِل)")
+                                Text("الهاتف القديم")
                             }
                         }
                     )
@@ -285,11 +298,6 @@ class MainActivity : ComponentActivity() {
 
     private fun continueRoleFlowAfterPermissions() {
         if (!PermissionHelper.hasAllFilesAccess()) {
-            Toast.makeText(
-                this,
-                "يُرجى تفعيل صلاحية الوصول لكل الملفات لنقل المستندات والوسائط بالكامل",
-                Toast.LENGTH_LONG
-            ).show()
             allFilesAccessLauncher.launch(PermissionHelper.createAllFilesAccessIntent(this))
         } else {
             launchPendingRoleFlow()
@@ -331,11 +339,6 @@ class MainActivity : ComponentActivity() {
             action()
         } else {
             pendingInstallAction = action
-            Toast.makeText(
-                this,
-                "فعّل خيار السماح بتثبيت التطبيقات من هذا المصدر للمتابعة",
-                Toast.LENGTH_LONG
-            ).show()
             installUnknownAppsLauncher.launch(PermissionHelper.createInstallUnknownAppsIntent(this))
         }
     }
