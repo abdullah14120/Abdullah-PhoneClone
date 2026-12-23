@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -82,7 +83,6 @@ import com.abdullah.phoneclone.core.server.CloneHttpServer
 import com.abdullah.phoneclone.ui.components.GlassCard
 import com.abdullah.phoneclone.ui.components.GradientPrimaryButton
 import com.abdullah.phoneclone.ui.theme.CloneColors
-import com.abdullah.phoneclone.ui.theme.LocalExtendedColors
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -100,9 +100,9 @@ fun ReceiverScanScreen(
     onRequestCameraPermission: () -> Unit,
     onQrScanned: (String) -> Boolean,
     onManualConnect: (ssid: String, password: String, ip: String, port: Int, token: String) -> Unit,
+    onSwitchToUsb: () -> Unit,
     onBack: () -> Unit
 ) {
-    val extended = LocalExtendedColors.current
     var torchEnabled by remember { mutableStateOf(false) }
     var showManualSheet by remember { mutableStateOf(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
@@ -125,7 +125,6 @@ fun ReceiverScanScreen(
             )
             ScannerViewfinderOverlay()
         } else {
-            // حالة عدم منح صلاحية الكاميرا
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -142,17 +141,16 @@ fun ReceiverScanScreen(
                             imageVector = Icons.Rounded.CameraAlt,
                             contentDescription = null,
                             tint = CloneColors.CyanAccent,
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier.size(44.dp)
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = "نحتاج صلاحية الكاميرا لمسح رمز QR",
-                            style = MaterialTheme.typography.titleMedium,
-                            textAlign = TextAlign.Center
+                            text = "إذن الكاميرا",
+                            style = MaterialTheme.typography.titleMedium
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         GradientPrimaryButton(
-                            text = "منح صلاحية الكاميرا",
+                            text = "السماح",
                             onClick = onRequestCameraPermission,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -161,7 +159,7 @@ fun ReceiverScanScreen(
             }
         }
 
-        // الشريط العلوي الشفاف
+        // شريط علوي شفاف
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -172,20 +170,20 @@ fun ReceiverScanScreen(
         ) {
             Surface(
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.55f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+                color = Color.Black.copy(alpha = 0.5f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = onBack, modifier = Modifier.size(42.dp)) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "رجوع",
+                        contentDescription = null,
                         tint = Color.White
                     )
                 }
             }
 
             Text(
-                text = "مسح رمز الهاتف القديم",
+                text = "مسح الرمز",
                 style = MaterialTheme.typography.titleMedium,
                 color = Color.White,
                 fontWeight = FontWeight.Bold
@@ -193,109 +191,126 @@ fun ReceiverScanScreen(
 
             Surface(
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.55f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+                color = Color.Black.copy(alpha = 0.5f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
             ) {
                 IconButton(
                     onClick = {
                         torchEnabled = !torchEnabled
                         boundCamera?.cameraControl?.enableTorch(torchEnabled)
-                    }
+                    },
+                    modifier = Modifier.size(42.dp)
                 ) {
                     Icon(
                         imageVector = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                        contentDescription = "الفلاش",
+                        contentDescription = null,
                         tint = if (torchEnabled) CloneColors.AmberWarning else Color.White
                     )
                 }
             }
         }
 
-        // البطاقة السفلية: التعليمات / حالة الاتصال / الخطأ / زر الاتصال اليدوي
+        // الشريط السفلي البسيط
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(20.dp),
+                .padding(horizontal = 22.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (isBusy) {
-                GlassCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    containerColor = Color(0xE6111827),
-                    borderColor = CloneColors.CyanAccent.copy(alpha = 0.5f)
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xE6101624),
+                    border = BorderStroke(1.dp, CloneColors.CyanAccent.copy(alpha = 0.45f))
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(32.dp),
+                            modifier = Modifier.size(20.dp),
                             color = CloneColors.CyanBright,
-                            strokeWidth = 3.dp
+                            strokeWidth = 2.5.dp
                         )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column {
-                            Text(
-                                text = when {
-                                    isLoadingCatalog -> "تم الربط! جارٍ فحص بيانات الهاتف القديم..."
-                                    wifiConnectState is WifiConnectState.Connecting ->
-                                        "جارٍ الاتصال بشبكة ${wifiConnectState.ssid}..."
-                                    else -> "جارٍ إنشاء الاتصال..."
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = Color.White
-                            )
-                            Text(
-                                text = "وافق على نافذة النظام للاتصال بالشبكة المحلية إن ظهرت",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.72f)
-                            )
-                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = if (isLoadingCatalog) "جارٍ التحميل..." else "جارٍ الاتصال...",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White
+                        )
                     }
                 }
             } else {
                 if (!connectionError.isNullOrBlank()) {
                     Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 12.dp),
-                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.padding(bottom = 14.dp),
+                        shape = RoundedCornerShape(50),
                         color = CloneColors.RoseError.copy(alpha = 0.9f)
                     ) {
                         Text(
                             text = connectionError,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.labelLarge,
                             color = Color.White,
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
                             textAlign = TextAlign.Center
                         )
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color.Black.copy(alpha = 0.62f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                    onClick = { showManualSheet = true }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.Black.copy(alpha = 0.6f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                        onClick = { showManualSheet = true }
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Keyboard,
-                            contentDescription = null,
-                            tint = CloneColors.CyanBright,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "إدخال بيانات الاتصال يدوياً",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color.White
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Keyboard,
+                                contentDescription = null,
+                                tint = CloneColors.CyanBright,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "إدخال يدوي",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.Black.copy(alpha = 0.6f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                        onClick = onSwitchToUsb
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Usb,
+                                contentDescription = null,
+                                tint = CloneColors.IndigoBright,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "USB-C",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White
+                            )
+                        }
                     }
                 }
             }
@@ -318,26 +333,20 @@ fun ReceiverScanScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
                     .navigationBarsPadding()
             ) {
                 Text(
-                    text = "الاتصال اليدوي بالهاتف القديم",
+                    text = "اتصال يدوي",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "أدخل البيانات الظاهرة في شاشة الهاتف القديم",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = extended.subtleText
-                )
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 OutlinedTextField(
                     value = ssid,
                     onValueChange = { ssid = it },
-                    label = { Text("اسم الشبكة (SSID)") },
+                    label = { Text("SSID") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
@@ -346,7 +355,7 @@ fun ReceiverScanScreen(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("كلمة المرور") },
+                    label = { Text("Password") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
@@ -356,7 +365,7 @@ fun ReceiverScanScreen(
                     OutlinedTextField(
                         value = hostIp,
                         onValueChange = { hostIp = it },
-                        label = { Text("عنوان IP") },
+                        label = { Text("IP") },
                         singleLine = true,
                         modifier = Modifier.weight(1.4f),
                         shape = RoundedCornerShape(14.dp)
@@ -365,7 +374,7 @@ fun ReceiverScanScreen(
                     OutlinedTextField(
                         value = portText,
                         onValueChange = { portText = it.filter(Char::isDigit) },
-                        label = { Text("المنفذ") },
+                        label = { Text("Port") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
@@ -376,7 +385,7 @@ fun ReceiverScanScreen(
                 OutlinedTextField(
                     value = token,
                     onValueChange = { token = it },
-                    label = { Text("رمز المصادقة (Token)") },
+                    label = { Text("Token") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
@@ -384,7 +393,7 @@ fun ReceiverScanScreen(
                 Spacer(modifier = Modifier.height(18.dp))
 
                 GradientPrimaryButton(
-                    text = "اتصال الآن",
+                    text = "اتصال",
                     icon = Icons.Rounded.Link,
                     enabled = ssid.isNotBlank() && token.isNotBlank(),
                     onClick = {
@@ -394,7 +403,7 @@ fun ReceiverScanScreen(
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
             }
         }
     }
@@ -407,7 +416,6 @@ private fun CameraQrScannerView(
     onCameraBound: (Camera) -> Unit,
     onQrDetected: (String) -> Boolean
 ) {
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val scanLocked = remember { AtomicBoolean(false) }
@@ -513,13 +521,11 @@ private fun ScannerViewfinderOverlay() {
     ) {
         val boxSize = size.minDimension * 0.68f
         val left = (size.width - boxSize) / 2f
-        val top = (size.height - boxSize) / 2.25f
+        val top = (size.height - boxSize) / 2.2f
         val rect = Rect(left, top, left + boxSize, top + boxSize)
 
-        // طبقة التعتيم الخارجية
-        drawRect(color = Color.Black.copy(alpha = 0.58f))
+        drawRect(color = Color.Black.copy(alpha = 0.56f))
 
-        // تفريغ مربع المسح الشفاف
         drawRoundRect(
             color = Color.Transparent,
             topLeft = rect.topLeft,
@@ -528,25 +534,19 @@ private fun ScannerViewfinderOverlay() {
             blendMode = BlendMode.Clear
         )
 
-        // زوايا الإطار المضيئة
-        val cornerLen = 30.dp.toPx()
-        val stroke = 4.5.dp.toPx()
+        val cornerLen = 28.dp.toPx()
+        val stroke = 4.dp.toPx()
         val glowColor = CloneColors.CyanBright
 
-        // أعلى يسار
         drawLine(glowColor, Offset(rect.left, rect.top + cornerLen), Offset(rect.left, rect.top), stroke, StrokeCap.Round)
         drawLine(glowColor, Offset(rect.left, rect.top), Offset(rect.left + cornerLen, rect.top), stroke, StrokeCap.Round)
-        // أعلى يمين
         drawLine(glowColor, Offset(rect.right - cornerLen, rect.top), Offset(rect.right, rect.top), stroke, StrokeCap.Round)
         drawLine(glowColor, Offset(rect.right, rect.top), Offset(rect.right, rect.top + cornerLen), stroke, StrokeCap.Round)
-        // أسفل يسار
         drawLine(glowColor, Offset(rect.left, rect.bottom - cornerLen), Offset(rect.left, rect.bottom), stroke, StrokeCap.Round)
         drawLine(glowColor, Offset(rect.left, rect.bottom), Offset(rect.left + cornerLen, rect.bottom), stroke, StrokeCap.Round)
-        // أسفل يمين
         drawLine(glowColor, Offset(rect.right - cornerLen, rect.bottom), Offset(rect.right, rect.bottom), stroke, StrokeCap.Round)
         drawLine(glowColor, Offset(rect.right, rect.bottom), Offset(rect.right, rect.bottom - cornerLen), stroke, StrokeCap.Round)
 
-        // خط المسح الليزري المتحرك
         val laserY = rect.top + 16.dp.toPx() + (boxSize - 32.dp.toPx()) * laserOffset
         drawLine(
             brush = Brush.horizontalGradient(
@@ -554,9 +554,9 @@ private fun ScannerViewfinderOverlay() {
                 startX = rect.left,
                 endX = rect.right
             ),
-            start = Offset(rect.left + 12.dp.toPx(), laserY),
-            end = Offset(rect.right - 12.dp.toPx(), laserY),
-            strokeWidth = 3.dp.toPx(),
+            start = Offset(rect.left + 14.dp.toPx(), laserY),
+            end = Offset(rect.right - 14.dp.toPx(), laserY),
+            strokeWidth = 2.8.dp.toPx(),
             cap = StrokeCap.Round
         )
     }

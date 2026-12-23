@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -26,7 +27,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WifiTethering
@@ -36,7 +39,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +73,7 @@ fun SenderScreen(
     isPasswordVisible: Boolean,
     peerDeviceName: String,
     onTogglePasswordVisibility: () -> Unit,
+    onSwitchToUsb: () -> Unit,
     onRetry: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -84,12 +87,15 @@ fun SenderScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .padding(horizontal = 22.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // شريط العنوان
+        // شريط علوي نظيف
         Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
@@ -97,99 +103,84 @@ fun SenderScreen(
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, extended.cardBorder)
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = onBack, modifier = Modifier.size(42.dp)) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "رجوع",
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(14.dp))
-            Column {
-                Text(
-                    text = "الهاتف القديم (المرسِل)",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "افتح التطبيق على الهاتف الجديد وامسح الرمز",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = extended.subtleText
-                )
+
+            Text(
+                text = "الهاتف القديم",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, extended.cardBorder)
+            ) {
+                IconButton(onClick = onSwitchToUsb, modifier = Modifier.size(42.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Usb,
+                        contentDescription = "USB-C",
+                        tint = extended.cyanAccent
+                    )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(34.dp))
 
         when (hotspotState) {
             is HotspotState.Idle,
             is HotspotState.Starting -> {
-                GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        AnimatedRadarPulse(
-                            accentColor = CloneColors.IndigoBright,
-                            centerIcon = Icons.Rounded.WifiTethering
-                        )
-                        Spacer(modifier = Modifier.height(20.dp))
-                        Text(
-                            text = "جارٍ تجهيز نقطة الاتصال المباشر...",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "يتم الآن إنشاء شبكة محلية آمنة وتشغيل خادم النقل",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = extended.subtleText,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
+                Spacer(modifier = Modifier.height(60.dp))
+                AnimatedRadarPulse(
+                    accentColor = CloneColors.IndigoBright,
+                    centerIcon = Icons.Rounded.WifiTethering
+                )
+                Spacer(modifier = Modifier.height(22.dp))
+                Text(
+                    text = "جارٍ التجهيز...",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = extended.subtleText
+                )
             }
 
             is HotspotState.Error -> {
                 GlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    borderColor = CloneColors.RoseError.copy(alpha = 0.5f)
+                    borderColor = CloneColors.RoseError.copy(alpha = 0.45f)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 18.dp),
+                            .padding(vertical = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(64.dp)
+                                .size(60.dp)
                                 .clip(CircleShape)
-                                .background(CloneColors.RoseError.copy(alpha = 0.15f)),
+                                .background(CloneColors.RoseError.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ErrorOutline,
                                 contentDescription = null,
                                 tint = CloneColors.RoseError,
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(32.dp)
                             )
                         }
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = "تعذّر إنشاء نقطة الاتصال",
+                            text = "تعذّر تفعيل الشبكة",
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = hotspotState.message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = extended.subtleText,
-                            textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(20.dp))
                         GradientPrimaryButton(
@@ -204,184 +195,180 @@ fun SenderScreen(
                             modifier = Modifier.fillMaxWidth().height(48.dp),
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Text("فتح إعدادات الواي فاي")
+                            Text("إعدادات الواي فاي")
                         }
                     }
                 }
             }
 
             is HotspotState.Running -> {
-                // بطاقة رمز QR الأنيقة
-                GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                // شارة الحالة
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (peerDeviceName.isNotEmpty()) {
+                        CloneColors.EmeraldSuccess.copy(alpha = 0.15f)
+                    } else {
+                        CloneColors.CyanAccent.copy(alpha = 0.14f)
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // شارة الحالة
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (peerDeviceName.isNotEmpty()) {
-                                CloneColors.EmeraldSuccess.copy(alpha = 0.16f)
-                            } else {
-                                CloneColors.CyanAccent.copy(alpha = 0.15f)
-                            }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (peerDeviceName.isNotEmpty()) extended.success else extended.cyanAccent
-                                        )
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (peerDeviceName.isNotEmpty()) extended.success else extended.cyanAccent
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (peerDeviceName.isNotEmpty()) {
-                                        "متصل مع $peerDeviceName • بانتظار اختيار البيانات"
-                                    } else {
-                                        "جاهز • بانتظار مسح الهاتف الجديد"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (peerDeviceName.isNotEmpty()) extended.success else extended.cyanAccent
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(22.dp))
-
-                        // إطار رمز الـ QR بخلفية بيضاء ناصعة لأعلى دقة مسح
-                        if (qrBitmap != null) {
-                            Surface(
-                                shape = RoundedCornerShape(24.dp),
-                                color = Color.White,
-                                shadowElevation = 10.dp
-                            ) {
-                                Image(
-                                    bitmap = qrBitmap.asImageBitmap(),
-                                    contentDescription = "رمز QR للربط",
-                                    modifier = Modifier
-                                        .size(250.dp)
-                                        .padding(14.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(18.dp))
-
-                        Text(
-                            text = qrPayload?.deviceName.orEmpty(),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "وجّه كاميرا الهاتف الجديد نحو الرمز للربط التلقائي",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = extended.subtleText,
-                            textAlign = TextAlign.Center
+                            text = if (peerDeviceName.isNotEmpty()) peerDeviceName else "امسح الرمز",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (peerDeviceName.isNotEmpty()) extended.success else extended.cyanAccent
                         )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-                        TextButton(onClick = { showManualDetails = !showManualDetails }) {
-                            Text(
-                                text = if (showManualDetails) "إخفاء بيانات الاتصال اليدوي" else "مشاكل في الكاميرا؟ عرض بيانات الاتصال اليدوي"
-                            )
-                        }
                     }
                 }
 
-                // الخطة البديلة للاتصال اليدوي (مستوحاة من تجربة EasyShare)
+                Spacer(modifier = Modifier.height(26.dp))
+
+                // بطاقة رمز QR الصافية
+                if (qrBitmap != null) {
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = Color.White,
+                        shadowElevation = 14.dp
+                    ) {
+                        Image(
+                            bitmap = qrBitmap.asImageBitmap(),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(268.dp)
+                                .padding(16.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Text(
+                    text = qrPayload?.deviceName.orEmpty(),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                // زر إظهار/إخفاء بيانات الاتصال اليدوي بشكل أنيق ومختصر
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, extended.cardBorder),
+                    onClick = { showManualDetails = !showManualDetails }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Keyboard,
+                            contentDescription = null,
+                            tint = extended.subtleText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (showManualDetails) "إخفاء البيانات" else "اتصال يدوي",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
                 AnimatedVisibility(visible = showManualDetails && qrPayload != null) {
                     qrPayload?.let { payload ->
-                        Spacer(modifier = Modifier.height(14.dp))
-                        GlassCard(modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                text = "بيانات الربط اليدوي",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            CredentialRow(
-                                label = "اسم الشبكة (SSID)",
-                                value = payload.ssid,
-                                onCopy = {
-                                    clipboard.setText(AnnotatedString(payload.ssid))
-                                    Toast.makeText(context, "تم نسخ اسم الشبكة", Toast.LENGTH_SHORT).show()
-                                }
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "كلمة المرور",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = extended.subtleText
-                                    )
-                                    Text(
-                                        text = if (isPasswordVisible) payload.password else "••••••••••••",
-                                        style = MaterialTheme.typography.bodyLarge.copy(
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Row {
-                                    IconButton(onClick = onTogglePasswordVisibility) {
-                                        Icon(
-                                            imageVector = if (isPasswordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                            contentDescription = "إظهار/إخفاء"
+                        Column {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp) {
+                                CompactCopyRow(
+                                    label = "SSID",
+                                    value = payload.ssid,
+                                    onCopy = {
+                                        clipboard.setText(AnnotatedString(payload.ssid))
+                                        Toast.makeText(context, "تم النسخ", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Password",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = extended.subtleText
+                                        )
+                                        Text(
+                                            text = if (isPasswordVisible) payload.password else "••••••••",
+                                            style = MaterialTheme.typography.bodyLarge.copy(
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
-                                    IconButton(onClick = {
-                                        clipboard.setText(AnnotatedString(payload.password))
-                                        Toast.makeText(context, "تم نسخ كلمة المرور", Toast.LENGTH_SHORT).show()
-                                    }) {
-                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "نسخ")
+                                    Row {
+                                        IconButton(onClick = onTogglePasswordVisibility) {
+                                            Icon(
+                                                imageVector = if (isPasswordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        IconButton(onClick = {
+                                            clipboard.setText(AnnotatedString(payload.password))
+                                            Toast.makeText(context, "تم النسخ", Toast.LENGTH_SHORT).show()
+                                        }) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        }
                                     }
                                 }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                CompactCopyRow(
+                                    label = "IP : Port",
+                                    value = "${payload.hostIp}:${payload.port}",
+                                    onCopy = {
+                                        clipboard.setText(AnnotatedString("${payload.hostIp}:${payload.port}"))
+                                        Toast.makeText(context, "تم النسخ", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                CompactCopyRow(
+                                    label = "Token",
+                                    value = payload.token,
+                                    onCopy = {
+                                        clipboard.setText(AnnotatedString(payload.token))
+                                        Toast.makeText(context, "تم النسخ", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
                             }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-                            CredentialRow(
-                                label = "العنوان والمنفذ",
-                                value = "${payload.hostIp}:${payload.port}",
-                                onCopy = {
-                                    clipboard.setText(AnnotatedString("${payload.hostIp}:${payload.port}"))
-                                    Toast.makeText(context, "تم نسخ العنوان", Toast.LENGTH_SHORT).show()
-                                }
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            CredentialRow(
-                                label = "رمز المصادقة (Token)",
-                                value = payload.token,
-                                onCopy = {
-                                    clipboard.setText(AnnotatedString(payload.token))
-                                    Toast.makeText(context, "تم نسخ التوكن", Toast.LENGTH_SHORT).show()
-                                }
-                            )
                         }
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
     }
 }
 
 @Composable
-private fun CredentialRow(
+private fun CompactCopyRow(
     label: String,
     value: String,
     onCopy: () -> Unit
@@ -409,8 +396,8 @@ private fun CredentialRow(
         IconButton(onClick = onCopy) {
             Icon(
                 imageVector = Icons.Rounded.ContentCopy,
-                contentDescription = "نسخ",
-                modifier = Modifier.size(20.dp)
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
             )
         }
     }

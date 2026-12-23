@@ -23,13 +23,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,7 +59,6 @@ import com.abdullah.phoneclone.core.protocol.CategorySummary
 import com.abdullah.phoneclone.core.protocol.DataCategory
 import com.abdullah.phoneclone.core.protocol.DeviceSummary
 import com.abdullah.phoneclone.ui.components.CategoryIconBadge
-import com.abdullah.phoneclone.ui.components.GlassCard
 import com.abdullah.phoneclone.ui.components.GradientPrimaryButton
 import com.abdullah.phoneclone.ui.components.categoryAccentColor
 import com.abdullah.phoneclone.ui.theme.CloneColors
@@ -104,7 +98,7 @@ fun CategoryPickerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -112,21 +106,23 @@ fun CategoryPickerScreen(
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, extended.cardBorder)
                 ) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "رجوع")
+                    IconButton(onClick = onBack, modifier = Modifier.size(42.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
                     }
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "اختر البيانات للاستنساخ",
+                        text = "البيانات",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "متصل مع ${remoteSummary.deviceName}",
+                        text = remoteSummary.deviceName,
                         style = MaterialTheme.typography.labelMedium,
-                        color = extended.success
+                        color = extended.success,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -134,8 +130,7 @@ fun CategoryPickerScreen(
         bottomBar = {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, extended.cardBorder),
-                shadowElevation = 12.dp
+                border = BorderStroke(1.dp, extended.cardBorder)
             ) {
                 Column(
                     modifier = Modifier
@@ -149,28 +144,33 @@ fun CategoryPickerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "الحجم المختار للنقل",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = extended.subtleText
-                        )
-                        Text(
                             text = FormatUtils.formatBytes(selectedBytes),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                             color = if (hasEnoughSpace) MaterialTheme.colorScheme.onSurface else CloneColors.RoseError
                         )
-                    }
-                    if (!hasEnoughSpace) {
-                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "المساحة المتاحة على هذا الهاتف (${FormatUtils.formatBytes(receiverFreeBytes)}) غير كافية",
+                            text = if (hasEnoughSpace) {
+                                "المتاح ${FormatUtils.formatBytes(receiverFreeBytes)}"
+                            } else {
+                                "المساحة غير كافية"
+                            },
                             style = MaterialTheme.typography.labelMedium,
-                            color = CloneColors.RoseError
+                            color = if (hasEnoughSpace) extended.subtleText else CloneColors.RoseError
                         )
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { usageRatio },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(50)),
+                        color = if (hasEnoughSpace) CloneColors.CyanAccent else CloneColors.RoseError,
+                        trackColor = extended.cardBorder
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
                     GradientPrimaryButton(
-                        text = "ابدأ الاستنساخ الآن",
-                        icon = Icons.Rounded.RocketLaunch,
+                        text = "بدء النقل",
                         enabled = selectedCategories.isNotEmpty() && hasEnoughSpace,
                         onClick = onStartTransfer,
                         modifier = Modifier.fillMaxWidth()
@@ -183,81 +183,9 @@ fun CategoryPickerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // بطاقة معلومات الجهاز القديم وفحص المساحة المتاحة
-            item {
-                GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(CloneColors.IndigoPrimary.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PhoneAndroid,
-                                contentDescription = null,
-                                tint = CloneColors.IndigoBright
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = remoteSummary.deviceName,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Android ${remoteSummary.androidVersion}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = extended.subtleText
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Storage,
-                                contentDescription = null,
-                                tint = extended.cyanAccent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "المساحة المتوفرة لديك",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = extended.subtleText
-                            )
-                        }
-                        Text(
-                            text = FormatUtils.formatBytes(receiverFreeBytes),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = { usageRatio },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(7.dp)
-                            .clip(RoundedCornerShape(50)),
-                        color = if (hasEnoughSpace) CloneColors.CyanAccent else CloneColors.RoseError,
-                        trackColor = extended.cardBorder
-                    )
-                }
-            }
-
-            // بطاقات الفئات القابلة للاختيار
             items(remoteSummary.categories, key = { it.category.name }) { catInfo ->
                 val isSelected = catInfo.category in selectedCategories
                 val isAppCategory = catInfo.category == DataCategory.APPS
@@ -278,12 +206,10 @@ fun CategoryPickerScreen(
                     onCustomizeApps = { showAppsSheet = true }
                 )
             }
-
-            item { Spacer(modifier = Modifier.height(16.dp)) }
+            item { Spacer(modifier = Modifier.height(12.dp)) }
         }
     }
 
-    // نافذة تخصيص التطبيقات المختارة
     if (showAppsSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var searchQuery by remember { mutableStateOf("") }
@@ -303,7 +229,7 @@ fun CategoryPickerScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(540.dp)
+                    .height(520.dp)
                     .padding(horizontal = 18.dp)
             ) {
                 Row(
@@ -312,19 +238,19 @@ fun CategoryPickerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "التطبيقات (${selectedAppPackages.size}/${remoteApps.size})",
+                        text = "التطبيقات (${selectedAppPackages.size})",
                         style = MaterialTheme.typography.titleLarge
                     )
                     Row {
-                        TextButton(onClick = { onSetAllAppsSelected(true) }) { Text("تحديد الكل") }
-                        TextButton(onClick = { onSetAllAppsSelected(false) }) { Text("إلغاء الكل") }
+                        TextButton(onClick = { onSetAllAppsSelected(true) }) { Text("الكل") }
+                        TextButton(onClick = { onSetAllAppsSelected(false) }) { Text("إلغاء") }
                     }
                 }
 
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("ابحث عن تطبيق...") },
+                    placeholder = { Text("بحث") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -334,7 +260,7 @@ fun CategoryPickerScreen(
 
                 LazyColumn(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     items(filteredApps, key = { it.packageName }) { app ->
                         val checked = app.packageName in selectedAppPackages
@@ -343,15 +269,15 @@ fun CategoryPickerScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable { onToggleApp(app.packageName) }
-                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                                .padding(horizontal = 6.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(11.dp))
                                     .background(CloneColors.IndigoPrimary.copy(alpha = 0.12f)),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -364,38 +290,21 @@ fun CategoryPickerScreen(
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = app.appName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (app.isSplitApk) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = CloneColors.CyanAccent.copy(alpha = 0.15f)
-                                        ) {
-                                            Text(
-                                                text = "Split (${app.apkCount})",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = extended.cyanAccent,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                    }
-                                }
                                 Text(
-                                    text = "${FormatUtils.formatBytes(app.totalSizeBytes)} • v${app.versionName}",
+                                    text = app.appName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = FormatUtils.formatBytes(app.totalSizeBytes),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = extended.subtleText
                                 )
                             }
                             Checkbox(checked = checked, onCheckedChange = { onToggleApp(app.packageName) })
                         }
-                        HorizontalDivider(color = extended.cardBorder.copy(alpha = 0.4f))
+                        HorizontalDivider(color = extended.cardBorder.copy(alpha = 0.35f))
                     }
                 }
             }
@@ -425,8 +334,8 @@ private fun CategorySelectionRow(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
-            width = if (isSelected && enabled) 1.5.dp else 1.dp,
-            color = if (isSelected && enabled) accent.copy(alpha = 0.7f) else extended.cardBorder
+            width = if (isSelected && enabled) 1.4.dp else 1.dp,
+            color = if (isSelected && enabled) accent.copy(alpha = 0.65f) else extended.cardBorder
         )
     ) {
         Row(
@@ -446,47 +355,32 @@ private fun CategorySelectionRow(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = if (enabled) {
-                        "$effectiveCount عنصر • ${FormatUtils.formatBytes(effectiveBytes)}"
+                        "$effectiveCount • ${FormatUtils.formatBytes(effectiveBytes)}"
                     } else {
-                        "لا توجد عناصر"
+                        "0"
                     },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.labelMedium,
                     color = extended.subtleText
                 )
             }
 
             if (showCustomizeApps) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = CloneColors.IndigoPrimary.copy(alpha = 0.14f),
-                    onClick = onCustomizeApps
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = null,
-                            tint = CloneColors.IndigoBright,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "تخصيص",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = CloneColors.IndigoBright
-                        )
-                    }
+                IconButton(onClick = onCustomizeApps, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = extended.subtleText,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(4.dp))
             }
 
             Icon(
                 imageVector = if (isSelected && enabled) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                 contentDescription = null,
-                tint = if (isSelected && enabled) accent else extended.subtleText.copy(alpha = 0.45f),
-                modifier = Modifier.size(26.dp)
+                tint = if (isSelected && enabled) accent else extended.subtleText.copy(alpha = 0.4f),
+                modifier = Modifier.size(24.dp)
             )
         }
     }

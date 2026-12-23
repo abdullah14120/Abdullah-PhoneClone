@@ -12,23 +12,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBackIosNew
-import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Devices
-import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.SendToMobile
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,36 +43,38 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.abdullah.phoneclone.ui.components.GlassCard
-import com.abdullah.phoneclone.ui.components.VpnWarningBanner
+import com.abdullah.phoneclone.ui.components.VpnWarningChip
 import com.abdullah.phoneclone.ui.theme.CloneColors
 import com.abdullah.phoneclone.ui.theme.LocalExtendedColors
+import com.abdullah.phoneclone.ui.viewmodel.ConnectionMode
 
 @Composable
 fun HomeScreen(
     isDarkTheme: Boolean,
     isVpnActive: Boolean,
+    connectionMode: ConnectionMode,
+    onSelectConnectionMode: (ConnectionMode) -> Unit,
     onToggleTheme: () -> Unit,
     onSelectSender: () -> Unit,
     onSelectReceiver: () -> Unit
 ) {
     val extended = LocalExtendedColors.current
-    val deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+    val deviceModel = Build.MODEL.ifBlank { Build.MANUFACTURER }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // إضاءة خلفية خفيفة تمنح عمقاً عصرياً في أعلى الشاشة
+        // توهّج علوي ناعم جداً يعطي عمقاً بصرياً راقياً
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(290.dp)
+                .height(300.dp)
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            CloneColors.IndigoPrimary.copy(alpha = if (isDarkTheme) 0.24f else 0.14f),
+                            CloneColors.IndigoPrimary.copy(alpha = if (isDarkTheme) 0.22f else 0.10f),
                             Color.Transparent
                         )
                     )
@@ -85,287 +85,284 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 14.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // الشريط العلوي: شعار التطبيق + زر تبديل السمة
+            // الشريط العلوي البسيط
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(CloneColors.IndigoPrimary, CloneColors.CyanAccent)
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Devices,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "PhoneClone",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = "نقل شامل وفوري بين أجهزة أندرويد",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = extended.subtleText
-                        )
-                    }
-                }
-
                 Surface(
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(50),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, extended.cardBorder)
                 ) {
-                    IconButton(onClick = onToggleTheme) {
-                        Icon(
-                            imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                            contentDescription = "تبديل المظهر",
-                            tint = MaterialTheme.colorScheme.onSurface
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(extended.success)
                         )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = deviceModel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isVpnActive) {
+                        VpnWarningChip()
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, extended.cardBorder)
+                    ) {
+                        IconButton(
+                            onClick = onToggleTheme,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(26.dp))
+            Spacer(modifier = Modifier.weight(0.55f))
 
-            // العنوان الرئيسي
-            Text(
-                text = "انقل هاتفك بالكامل\nبسرعة الواي فاي المباشر",
-                style = MaterialTheme.typography.displaySmall.copy(
-                    fontSize = 28.sp,
-                    lineHeight = 38.sp
-                ),
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // شارة الجهاز الحالي
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, extended.cardBorder)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(extended.success)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "$deviceLabel • Android ${Build.VERSION.RELEASE}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-
-            if (isVpnActive) {
-                Spacer(modifier = Modifier.height(16.dp))
-                VpnWarningBanner()
-            }
-
-            Spacer(modifier = Modifier.height(26.dp))
-
-            Text(
-                text = "اختر دور هذا الجهاز",
-                style = MaterialTheme.typography.titleMedium,
-                color = extended.subtleText
-            )
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // بطاقة الهاتف القديم (المرسِل)
-            RoleHeroCard(
-                title = "هذا هو الهاتف القديم",
-                subtitle = "إرسال جهات الاتصال، الرسائل، الصور، الفيديوهات، والتطبيقات عبر رمز QR",
-                badge = "المرسِل",
-                icon = Icons.Rounded.SendToMobile,
-                gradientColors = listOf(Color(0xFF4F46E5), Color(0xFF7C3AED)),
-                onClick = onSelectSender
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // بطاقة الهاتف الجديد (المستقبِل)
-            RoleHeroCard(
-                title = "هذا هو الهاتف الجديد",
-                subtitle = "مسح رمز QR من الهاتف القديم واستقبال جميع بياناتك وتثبيت تطبيقاتك",
-                badge = "المستقبِل",
-                icon = Icons.Rounded.DownloadForOffline,
-                gradientColors = listOf(Color(0xFF0891B2), Color(0xFF059669)),
-                onClick = onSelectReceiver
-            )
-
-            Spacer(modifier = Modifier.height(26.dp))
-
-            // شريط المميزات التقنية
-            GlassCard(cornerRadius = 20.dp) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    FeaturePill(
-                        icon = Icons.Rounded.Wifi,
-                        title = "بدون إنترنت",
-                        caption = "اتصال مباشر محلي",
-                        accent = CloneColors.CyanAccent,
-                        modifier = Modifier.weight(1f)
-                    )
-                    FeaturePill(
-                        icon = Icons.Rounded.Bolt,
-                        title = "4 قنوات متوازية",
-                        caption = "مع استئناف الانقطاع",
-                        accent = CloneColors.AmberWarning,
-                        modifier = Modifier.weight(1f)
-                    )
-                    FeaturePill(
-                        icon = Icons.Rounded.Security,
-                        title = "مشفر بالتوكن",
-                        caption = "يدعم جميع الأجهزة",
-                        accent = CloneColors.EmeraldSuccess,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(28.dp))
-        }
-    }
-}
-
-@Composable
-private fun RoleHeroCard(
-    title: String,
-    subtitle: String,
-    badge: String,
-    icon: ImageVector,
-    gradientColors: List<Color>,
-    onClick: () -> Unit
-) {
-    val shape = RoundedCornerShape(26.dp)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Brush.linearGradient(gradientColors))
-            .clickable(onClick = onClick)
-            .padding(22.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+            // أيقونة الهوية المركزية الأنيقة
             Box(
                 modifier = Modifier
-                    .size(62.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color.White.copy(alpha = 0.18f)),
+                    .size(84.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(CloneColors.IndigoPrimary, CloneColors.CyanAccent)
+                        )
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = icon,
+                    imageVector = Icons.Rounded.SwapHoriz,
                     contentDescription = null,
                     tint = Color.White,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(44.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
-            Column(modifier = Modifier.weight(1f)) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color.White.copy(alpha = 0.2f)
+            Text(
+                text = "PhoneClone",
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.ExtraBold
+                ),
+                color = MaterialTheme.colorScheme.onBackground
+            )
+
+            Spacer(modifier = Modifier.weight(0.6f))
+
+            // بطاقتان أيقونيتان فائقتا النظافة بدون نصوص شارحة
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                MinimalRoleTile(
+                    title = "الهاتف القديم",
+                    badge = "إرسال",
+                    directionIcon = Icons.Rounded.ArrowUpward,
+                    gradient = listOf(Color(0xFF4F46E5), Color(0xFF7C3AED)),
+                    onClick = onSelectSender,
+                    modifier = Modifier.weight(1f)
+                )
+                MinimalRoleTile(
+                    title = "الهاتف الجديد",
+                    badge = "استقبال",
+                    directionIcon = Icons.Rounded.ArrowDownward,
+                    gradient = listOf(Color(0xFF0891B2), Color(0xFF059669)),
+                    onClick = onSelectReceiver,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            // محوّل طريقة الاتصال الأنيق (Wi-Fi / USB-C)
+            ConnectionModeSegmentedPill(
+                selected = connectionMode,
+                onSelect = onSelectConnectionMode
+            )
+
+            Spacer(modifier = Modifier.weight(0.35f))
+        }
+    }
+}
+
+@Composable
+private fun MinimalRoleTile(
+    title: String,
+    badge: String,
+    directionIcon: ImageVector,
+    gradient: List<Color>,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(28.dp)
+    Box(
+        modifier = modifier
+            .height(206.dp)
+            .clip(shape)
+            .background(Brush.linearGradient(gradient))
+            .clickable(onClick = onClick)
+            .padding(20.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.Start
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = badge,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                    Icon(
+                        imageVector = Icons.Rounded.PhoneAndroid,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp)
                     )
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                    color = Color.White
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.86f)
-                )
+
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = directionIcon,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
-            Icon(
-                imageVector = Icons.Rounded.ArrowBackIosNew,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.8f),
-                modifier = Modifier.size(18.dp)
+            Column {
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.78f)
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    ),
+                    color = Color.White
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectionModeSegmentedPill(
+    selected: ConnectionMode,
+    onSelect: (ConnectionMode) -> Unit
+) {
+    val extended = LocalExtendedColors.current
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, extended.cardBorder)
+    ) {
+        Row(
+            modifier = Modifier.padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ModeSegmentItem(
+                label = "Wi-Fi",
+                icon = Icons.Rounded.Wifi,
+                selected = selected == ConnectionMode.WIFI,
+                onClick = { onSelect(ConnectionMode.WIFI) }
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            ModeSegmentItem(
+                label = "USB-C",
+                icon = Icons.Rounded.Usb,
+                selected = selected == ConnectionMode.USB,
+                onClick = { onSelect(ConnectionMode.USB) }
             )
         }
     }
 }
 
 @Composable
-private fun FeaturePill(
+private fun ModeSegmentItem(
+    label: String,
     icon: ImageVector,
-    title: String,
-    caption: String,
-    accent: Color,
-    modifier: Modifier = Modifier
+    selected: Boolean,
+    onClick: () -> Unit
 ) {
-    Column(
-        modifier = modifier.padding(horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+    val bg = if (selected) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+    } else {
+        Color.Transparent
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        LocalExtendedColors.current.subtleText
+    }
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(accent.copy(alpha = 0.15f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
-            color = MaterialTheme.colorScheme.onSurface
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(18.dp)
         )
+        Spacer(modifier = Modifier.width(7.dp))
         Text(
-            text = caption,
-            style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-            color = LocalExtendedColors.current.subtleText
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = contentColor
         )
     }
 }

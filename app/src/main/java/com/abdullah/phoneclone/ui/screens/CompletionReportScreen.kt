@@ -25,7 +25,6 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -40,8 +39,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.abdullah.phoneclone.core.engine.CloneFinalReport
@@ -81,130 +78,114 @@ fun CompletionReportScreen(
     ) {
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // رأس التهنئة بإتمام النقل
+            // ملخص الإتمام
             item {
-                GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .size(72.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(CloneColors.EmeraldSuccess, CloneColors.CyanAccent)
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(76.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(CloneColors.EmeraldSuccess, CloneColors.CyanAccent)
-                                    )
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DoneAll,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(40.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = if (role == AppRole.SENDER) "اكتمل إرسال البيانات بنجاح!" else "اكتمل الاستنساخ بنجاح!",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        val bytesText = FormatUtils.formatBytes(
-                            report?.totalBytesTransferred ?: progress.transferredBytes
-                        )
-                        val durationText = report?.let { " • المدة: ${FormatUtils.formatDuration(it.durationMillis)}" }.orEmpty()
-                        Text(
-                            text = "إجمالي البيانات: $bytesText$durationText",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = extended.subtleText
+                        Icon(
+                            imageVector = Icons.Rounded.DoneAll,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(36.dp)
                         )
                     }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "اكتمل النقل",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val bytesText = FormatUtils.formatBytes(
+                        report?.totalBytesTransferred ?: progress.transferredBytes
+                    )
+                    val durationText = report?.let { " • ${FormatUtils.formatDuration(it.durationMillis)}" }.orEmpty()
+                    Text(
+                        text = "$bytesText$durationText",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = extended.subtleText
+                    )
                 }
             }
 
-            // تنبيه إعادة تطبيق الرسائل الافتراضي الأصلي (في حال تم نقل SMS)
+            // استعادة تطبيق الرسائل الافتراضي (سطر مضغوط بدون شرح)
             if (role == AppRole.RECEIVER && shouldPromptRestoreSmsApp) {
                 item {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
-                        color = CloneColors.AmberWarning.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, CloneColors.AmberWarning.copy(alpha = 0.5f))
+                        shape = RoundedCornerShape(18.dp),
+                        color = CloneColors.AmberWarning.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, CloneColors.AmberWarning.copy(alpha = 0.4f))
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Sms,
-                                    contentDescription = null,
-                                    tint = extended.warning
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = "إعادة تطبيق الرسائل الافتراضي",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "اكتملت استعادة رسائلك النصية. اضغط أدناه لإرجاع تطبيق الرسائل الأصلي لجهازك.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = extended.subtleText
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Sms,
+                                contentDescription = null,
+                                tint = extended.warning,
+                                modifier = Modifier.size(22.dp)
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "تطبيق الرسائل الافتراضي",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f)
+                            )
                             FilledTonalButton(
                                 onClick = onRestoreDefaultSmsApp,
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                             ) {
-                                Text("استعادة تطبيق الرسائل الأصلي")
+                                Text("استعادة")
                             }
                         }
                     }
                 }
             }
 
-            // قائمة تثبيت التطبيقات المحمّلة (الوضع القياسي الداعم لـ Split APKs)
+            // قائمة تثبيت التطبيقات
             if (role == AppRole.RECEIVER && appInstallQueue.isNotEmpty()) {
                 item {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text(
-                                text = "تثبيت التطبيقات (${appInstallQueue.size})",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = "تم تنزيل جميع ملفات APK وحزم Split بنجاح",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = extended.subtleText
-                            )
-                        }
+                        Text(
+                            text = "التطبيقات (${appInstallQueue.size})",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
                         if (pendingAppsCount > 0) {
                             FilledTonalButton(
                                 onClick = onInstallAllApps,
                                 enabled = !isBatchInstalling,
-                                shape = RoundedCornerShape(14.dp)
+                                shape = RoundedCornerShape(12.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.InstallMobile,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(if (isBatchInstalling) "جارٍ التثبيت..." else "تثبيت الكل")
                             }
                         }
@@ -220,42 +201,32 @@ fun CompletionReportScreen(
                 }
             }
 
-            // ملخص النتائج لكل فئة
+            // ملخص الفئات المنقولة
             if (report != null && report.categoryReports.isNotEmpty()) {
-                item {
-                    Text(
-                        text = "ملخص الفئات المنقولة",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = extended.subtleText
-                    )
-                }
                 items(report.categoryReports, key = { it.category.name }) { catRep ->
-                    GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+                    GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp, contentPadding = 14.dp) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            CategoryIconBadge(category = catRep.category, size = 40.dp)
+                            CategoryIconBadge(category = catRep.category, size = 38.dp)
                             Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = catRep.category.displayNameAr,
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Text(
-                                    text = if (catRep.failed == 0) {
-                                        "نجح نقل ${catRep.succeeded} عنصر"
-                                    } else {
-                                        "نجح ${catRep.succeeded} • تعذّر ${catRep.failed}"
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (catRep.failed == 0) extended.success else extended.warning
-                                )
-                            }
+                            Text(
+                                text = catRep.category.displayNameAr,
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = if (catRep.failed == 0) "${catRep.succeeded}" else "${catRep.succeeded} / ${catRep.failed}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (catRep.failed == 0) extended.success else extended.warning
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
                             Icon(
                                 imageVector = if (catRep.failed == 0) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
                                 contentDescription = null,
-                                tint = if (catRep.failed == 0) extended.success else extended.warning
+                                tint = if (catRep.failed == 0) extended.success else extended.warning,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -263,7 +234,6 @@ fun CompletionReportScreen(
             }
         }
 
-        // زر الإنهاء والتنظيف
         Surface(
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, extended.cardBorder)
@@ -274,7 +244,7 @@ fun CompletionReportScreen(
                     .padding(horizontal = 20.dp, vertical = 14.dp)
             ) {
                 GradientPrimaryButton(
-                    text = "إنهاء والعودة للرئيسية",
+                    text = "تم",
                     onClick = onFinish,
                     gradientColors = listOf(CloneColors.EmeraldSuccess, CloneColors.CyanAccent),
                     modifier = Modifier.fillMaxWidth()
@@ -300,12 +270,12 @@ private fun AppInstallRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(40.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(CloneColors.IndigoPrimary.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
@@ -313,7 +283,8 @@ private fun AppInstallRowCard(
                 Icon(
                     imageVector = Icons.Rounded.Apps,
                     contentDescription = null,
-                    tint = CloneColors.IndigoBright
+                    tint = CloneColors.IndigoBright,
+                    modifier = Modifier.size(20.dp)
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
@@ -325,10 +296,10 @@ private fun AppInstallRowCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 val subtitle = when (app.status) {
-                    AppInstallStatus.FAILED -> app.errorReason ?: "فشل التثبيت"
-                    AppInstallStatus.INSTALLED -> "تم التثبيت بنجاح"
-                    AppInstallStatus.INSTALLING -> "بانتظار تأكيد التثبيت..."
-                    AppInstallStatus.PENDING -> "${FormatUtils.formatBytes(app.sizeBytes)}${if (app.isSplitApk) " • Split APK" else ""}"
+                    AppInstallStatus.FAILED -> app.errorReason ?: "فشل"
+                    AppInstallStatus.INSTALLED -> "مثبّت"
+                    AppInstallStatus.INSTALLING -> "جارٍ التثبيت..."
+                    AppInstallStatus.PENDING -> FormatUtils.formatBytes(app.sizeBytes)
                 }
                 Text(
                     text = subtitle,
@@ -339,7 +310,7 @@ private fun AppInstallRowCard(
                         AppInstallStatus.INSTALLING -> extended.cyanAccent
                         AppInstallStatus.PENDING -> extended.subtleText
                     },
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -349,14 +320,14 @@ private fun AppInstallRowCard(
                 AppInstallStatus.INSTALLED -> {
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "مثبّت",
+                        contentDescription = null,
                         tint = extended.success,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(24.dp)
                     )
                 }
                 AppInstallStatus.INSTALLING -> {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier.size(22.dp),
                         strokeWidth = 2.5.dp,
                         color = CloneColors.CyanAccent
                     )
@@ -367,7 +338,7 @@ private fun AppInstallRowCard(
                         onClick = onInstallClick,
                         enabled = !isBatchInstalling,
                         shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = if (app.status == AppInstallStatus.FAILED) "إعادة" else "تثبيت",

@@ -14,18 +14,15 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Usb
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,8 +32,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.abdullah.phoneclone.core.usb.UsbBridgeState
@@ -53,6 +48,7 @@ fun UsbConnectScreen(
     role: AppRole,
     usbLinkState: UsbLinkState,
     usbBridgeState: UsbBridgeState,
+    onSwitchToWifi: () -> Unit,
     onRetry: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -64,12 +60,12 @@ fun UsbConnectScreen(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 14.dp)
+            .padding(horizontal = 22.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // شريط العنوان
         Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
@@ -77,59 +73,75 @@ fun UsbConnectScreen(
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, extended.cardBorder)
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = onBack, modifier = Modifier.size(42.dp)) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "رجوع",
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(14.dp))
-            Column {
+
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, extended.cardBorder)
+            ) {
                 Text(
-                    text = "الربط السلكي عبر كابل USB-C",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground
+                    text = if (role == AppRole.SENDER) "USB-C • الهاتف القديم" else "USB-C • الهاتف الجديد",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                 )
-                Text(
-                    text = if (role == AppRole.SENDER) "الهاتف القديم (المرسِل)" else "الهاتف الجديد (المستقبِل)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = extended.cyanAccent
-                )
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, extended.cardBorder)
+            ) {
+                IconButton(onClick = onSwitchToWifi, modifier = Modifier.size(42.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Wifi,
+                        contentDescription = "Wi-Fi",
+                        tint = extended.cyanAccent
+                    )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(26.dp))
+        Spacer(modifier = Modifier.weight(1f))
 
-        // بطاقة حالة اتصال الكابل
-        GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                val errorText = when {
-                    usbLinkState is UsbLinkState.Error -> usbLinkState.message
-                    usbBridgeState is UsbBridgeState.Disconnected -> usbBridgeState.reason
-                    else -> null
-                }
+        val errorText = when {
+            usbLinkState is UsbLinkState.Error -> usbLinkState.message
+            usbBridgeState is UsbBridgeState.Disconnected -> usbBridgeState.reason
+            else -> null
+        }
 
-                when {
-                    errorText != null -> {
+        when {
+            errorText != null -> {
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    borderColor = CloneColors.RoseError.copy(alpha = 0.45f)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         Box(
                             modifier = Modifier
-                                .size(68.dp)
+                                .size(62.dp)
                                 .clip(CircleShape)
-                                .background(CloneColors.RoseError.copy(alpha = 0.15f)),
+                                .background(CloneColors.RoseError.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ErrorOutline,
                                 contentDescription = null,
                                 tint = CloneColors.RoseError,
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(34.dp)
                             )
                         }
                         Spacer(modifier = Modifier.height(14.dp))
@@ -138,133 +150,69 @@ fun UsbConnectScreen(
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = errorText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = extended.subtleText,
-                            textAlign = TextAlign.Center
-                        )
                         Spacer(modifier = Modifier.height(18.dp))
                         GradientPrimaryButton(
-                            text = "إعادة فحص الكابل",
+                            text = "إعادة المحاولة",
                             icon = Icons.Rounded.Refresh,
                             onClick = onRetry,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-
-                    usbBridgeState is UsbBridgeState.SenderReady -> {
-                        Box(
-                            modifier = Modifier
-                                .size(72.dp)
-                                .clip(CircleShape)
-                                .background(CloneColors.EmeraldSuccess.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = extended.success,
-                                modifier = Modifier.size(40.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "متصل بالكابل مع ${usbBridgeState.peerDeviceName}",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "بانتظار اختيار البيانات وبدء النسخ من الهاتف الجديد...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = extended.subtleText,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-
-                    else -> {
-                        AnimatedRadarPulse(
-                            accentColor = CloneColors.CyanAccent,
-                            centerIcon = Icons.Rounded.Usb
-                        )
-                        Spacer(modifier = Modifier.height(20.dp))
-                        val statusTitle = when {
-                            usbBridgeState is UsbBridgeState.Handshaking -> "تم اكتشاف الكابل • جارٍ المصافحة..."
-                            usbBridgeState is UsbBridgeState.ReceiverProxyReady -> "تم الربط! جارٍ قراءة بيانات الهاتف القديم..."
-                            usbLinkState is UsbLinkState.NegotiatingAoa -> "جارٍ تفعيل قناة USB عالية السرعة (AOA)..."
-                            usbLinkState is UsbLinkState.RequestingPermission -> "وافق على إذن USB الظاهر على الشاشة"
-                            else -> "وصّل الهاتفين بكابل USB-C إلى USB-C"
-                        }
-                        Text(
-                            text = statusTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "أبقِ التطبيق مفتوحاً على كلا الهاتفين حتى يتم الربط تلقائياً",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = extended.subtleText,
-                            textAlign = TextAlign.Center
-                        )
-                    }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(18.dp))
-
-        // بطاقة خطوات سريعة للمستخدم
-        GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Cable,
-                    contentDescription = null,
-                    tint = extended.cyanAccent
-                )
-                Spacer(modifier = Modifier.width(10.dp))
+            usbBridgeState is UsbBridgeState.SenderReady -> {
+                Box(
+                    modifier = Modifier
+                        .size(84.dp)
+                        .clip(CircleShape)
+                        .background(CloneColors.EmeraldSuccess.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = extended.success,
+                        modifier = Modifier.size(44.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(18.dp))
                 Text(
-                    text = "إرشادات الربط السلكي الأسرع",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    text = usbBridgeState.peerDeviceName,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "متصل",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = extended.success
                 )
             }
-            Spacer(modifier = Modifier.height(12.dp))
-            StepBullet("1", "استخدم كابل USB-C إلى USB-C (أو محوّل OTG) يدعم نقل البيانات.")
-            Spacer(modifier = Modifier.height(8.dp))
-            StepBullet("2", "اختر (الهاتف القديم) على جهاز و(الهاتف الجديد) على الجهاز الآخر.")
-            Spacer(modifier = Modifier.height(8.dp))
-            StepBullet("3", "عند ظهور نافذة النظام لطلب إذن USB اضغط (موافق / OK) فوراً.")
-        }
-    }
-}
 
-@Composable
-private fun StepBullet(number: String, text: String) {
-    Row(verticalAlignment = Alignment.Top) {
-        Surface(
-            shape = CircleShape,
-            color = CloneColors.IndigoPrimary.copy(alpha = 0.18f),
-            modifier = Modifier.size(24.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
+            else -> {
+                AnimatedRadarPulse(
+                    accentColor = CloneColors.CyanAccent,
+                    centerIcon = Icons.Rounded.Usb
+                )
+                Spacer(modifier = Modifier.height(26.dp))
+                val statusTitle = when {
+                    usbBridgeState is UsbBridgeState.ReceiverProxyReady -> "جارٍ التحميل..."
+                    usbBridgeState is UsbBridgeState.Handshaking -> "جارٍ الربط..."
+                    usbLinkState is UsbLinkState.NegotiatingAoa -> "جارٍ تفعيل USB..."
+                    usbLinkState is UsbLinkState.RequestingPermission -> "وافق على الإذن"
+                    else -> "وصّل كابل USB-C"
+                }
                 Text(
-                    text = number,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = CloneColors.IndigoBright
+                    text = statusTitle,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center
                 )
             }
         }
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = LocalExtendedColors.current.subtleText,
-            modifier = Modifier.weight(1f)
-        )
+
+        Spacer(modifier = Modifier.weight(1.2f))
     }
 }
