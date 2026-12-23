@@ -28,11 +28,13 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WifiTethering
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -74,6 +76,7 @@ fun SenderScreen(
     peerDeviceName: String,
     onTogglePasswordVisibility: () -> Unit,
     onSwitchToUsb: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
     onRetry: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -166,43 +169,75 @@ fun SenderScreen(
                             modifier = Modifier
                                 .size(60.dp)
                                 .clip(CircleShape)
-                                .background(CloneColors.RoseError.copy(alpha = 0.14f)),
+                                .background(
+                                    if (hotspotState.needsLocation) {
+                                        CloneColors.AmberWarning.copy(alpha = 0.16f)
+                                    } else {
+                                        CloneColors.RoseError.copy(alpha = 0.14f)
+                                    }
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
+                                imageVector = if (hotspotState.needsLocation) {
+                                    Icons.Rounded.LocationOn
+                                } else {
+                                    Icons.Rounded.ErrorOutline
+                                },
                                 contentDescription = null,
-                                tint = CloneColors.RoseError,
+                                tint = if (hotspotState.needsLocation) {
+                                    extended.warning
+                                } else {
+                                    CloneColors.RoseError
+                                },
                                 modifier = Modifier.size(32.dp)
                             )
                         }
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = "تعذّر تفعيل الشبكة",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface
+                            text = hotspotState.message.ifBlank { "تعذّر تفعيل الشبكة" },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(20.dp))
-                        GradientPrimaryButton(
-                            text = "إعادة المحاولة",
-                            icon = Icons.Rounded.Refresh,
-                            onClick = onRetry,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = { NetworkUtils.openWifiPanel(context) },
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Text("إعدادات الواي فاي")
+
+                        if (hotspotState.needsLocation) {
+                            GradientPrimaryButton(
+                                text = "تشغيل الموقع",
+                                icon = Icons.Rounded.LocationOn,
+                                onClick = onOpenLocationSettings,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = onRetry,
+                                modifier = Modifier.fillMaxWidth().height(48.dp),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text("إعادة المحاولة")
+                            }
+                        } else {
+                            GradientPrimaryButton(
+                                text = "إعادة المحاولة",
+                                icon = Icons.Rounded.Refresh,
+                                onClick = onRetry,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = { NetworkUtils.openWifiPanel(context) },
+                                modifier = Modifier.fillMaxWidth().height(48.dp),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Text("إعدادات الواي فاي")
+                            }
                         }
                     }
                 }
             }
 
             is HotspotState.Running -> {
-                // شارة الحالة
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = if (peerDeviceName.isNotEmpty()) {
@@ -234,13 +269,12 @@ fun SenderScreen(
 
                 Spacer(modifier = Modifier.height(26.dp))
 
-                // بطاقة رمز QR الصافية
-                if (qrBitmap != null) {
-                    Surface(
-                        shape = RoundedCornerShape(28.dp),
-                        color = Color.White,
-                        shadowElevation = 14.dp
-                    ) {
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = Color.White,
+                    shadowElevation = 14.dp
+                ) {
+                    if (qrBitmap != null) {
                         Image(
                             bitmap = qrBitmap.asImageBitmap(),
                             contentDescription = null,
@@ -248,6 +282,16 @@ fun SenderScreen(
                                 .size(268.dp)
                                 .padding(16.dp)
                         )
+                    } else {
+                        Box(
+                            modifier = Modifier.size(268.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = CloneColors.IndigoPrimary,
+                                strokeWidth = 3.dp
+                            )
+                        }
                     }
                 }
 
@@ -262,7 +306,6 @@ fun SenderScreen(
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                // زر إظهار/إخفاء بيانات الاتصال اليدوي بشكل أنيق ومختصر
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = MaterialTheme.colorScheme.surface,
