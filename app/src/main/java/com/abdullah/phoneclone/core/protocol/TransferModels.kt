@@ -68,6 +68,15 @@ data class AppCatalogItem(
 )
 
 /**
+ * طلب البث المجمّع (Bulk Streaming) لنقل عشرات الملفات الصغيرة في تدفق HTTP واحد
+ * بدون زمن انتظار الطلبات المتكررة (HTTP Overhead).
+ */
+@Serializable
+data class BulkFilesRequest(
+    val fileIds: List<String>
+)
+
+/**
  * رسائل قناة التحكم الفورية عبر WebSocket (ثنائية الاتجاه بين الهاتفين).
  */
 @Serializable
@@ -120,7 +129,7 @@ sealed interface WsEnvelope {
 
     @Serializable
     @SerialName("cancel")
-    data class Cancel(val reason: String = "تم الإلغاء من قِبل المستخدم") : WsEnvelope
+    data class Cancel(val reason: String = "تم الإلغاء") : WsEnvelope
 }
 
 /**
