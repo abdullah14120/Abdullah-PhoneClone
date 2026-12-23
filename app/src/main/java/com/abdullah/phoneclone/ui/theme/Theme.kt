@@ -18,32 +18,29 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// لوحة ألوان عصرية عالية التباين (Obsidian & Electric Indigo / Cyan)
 object CloneColors {
-    val IndigoPrimary = Color(0xFF6366F1)
+    val IndigoPrimary = Color(0xFF5B5CE6)
     val IndigoBright = Color(0xFF818CF8)
-    val VioletAccent = Color(0xFF8B5CF6)
+    val VioletAccent = Color(0xFF7C3AED)
     val CyanAccent = Color(0xFF06B6D4)
     val CyanBright = Color(0xFF22D3EE)
     val EmeraldSuccess = Color(0xFF10B981)
     val AmberWarning = Color(0xFFF59E0B)
     val RoseError = Color(0xFFF43F5E)
 
-    // أسطح الوضع الداكن الفاخر
-    val DarkBg = Color(0xFF090D16)
-    val DarkSurface = Color(0xFF111827)
-    val DarkSurfaceElevated = Color(0xFF1A2336)
-    val DarkBorder = Color(0xFF26324A)
+    val DarkBg = Color(0xFF070B14)
+    val DarkSurface = Color(0xFF101624)
+    val DarkSurfaceElevated = Color(0xFF172033)
+    val DarkBorder = Color(0xFF1E293B)
     val DarkTextPrimary = Color(0xFFF8FAFC)
     val DarkTextSecondary = Color(0xFF94A3B8)
 
-    // أسطح الوضع الفاتح النظيف
-    val LightBg = Color(0xFFF4F7FB)
+    val LightBg = Color(0xFFF6F8FC)
     val LightSurface = Color(0xFFFFFFFF)
-    val LightSurfaceElevated = Color(0xFFEEF2FF)
+    val LightSurfaceElevated = Color(0xFFF1F5F9)
     val LightBorder = Color(0xFFE2E8F0)
     val LightTextPrimary = Color(0xFF0F172A)
-    val LightTextSecondary = Color(0xFF475569)
+    val LightTextSecondary = Color(0xFF64748B)
 }
 
 data class ExtendedCloneColors(
@@ -63,7 +60,7 @@ val LocalExtendedColors = staticCompositionLocalOf {
         subtleText = CloneColors.DarkTextSecondary,
         success = CloneColors.EmeraldSuccess,
         warning = CloneColors.AmberWarning,
-        cyanAccent = CloneColors.CyanAccent,
+        cyanAccent = CloneColors.CyanBright,
         violetAccent = CloneColors.VioletAccent
     )
 }
@@ -113,8 +110,8 @@ private val LightColorScheme = lightColorScheme(
 private val CloneTypography = Typography(
     displaySmall = TextStyle(
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 32.sp,
-        lineHeight = 40.sp,
+        fontSize = 30.sp,
+        lineHeight = 38.sp,
         letterSpacing = (-0.5).sp
     ),
     headlineMedium = TextStyle(
@@ -130,22 +127,22 @@ private val CloneTypography = Typography(
     titleLarge = TextStyle(
         fontWeight = FontWeight.Bold,
         fontSize = 18.sp,
-        lineHeight = 25.sp
+        lineHeight = 24.sp
     ),
     titleMedium = TextStyle(
         fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp
+        fontSize = 15.5.sp,
+        lineHeight = 21.sp
     ),
     bodyLarge = TextStyle(
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
-        lineHeight = 22.sp
+        lineHeight = 21.sp
     ),
     bodyMedium = TextStyle(
         fontWeight = FontWeight.Normal,
         fontSize = 13.5.sp,
-        lineHeight = 20.sp
+        lineHeight = 19.sp
     ),
     labelLarge = TextStyle(
         fontWeight = FontWeight.Bold,
@@ -185,7 +182,7 @@ fun PhoneCloneTheme(
     } else {
         ExtendedCloneColors(
             cardBorder = CloneColors.LightBorder,
-            glassSurface = Color(0xFFF8FAFC),
+            glassSurface = CloneColors.LightSurfaceElevated,
             subtleText = CloneColors.LightTextSecondary,
             success = Color(0xFF059669),
             warning = Color(0xFFD97706),
