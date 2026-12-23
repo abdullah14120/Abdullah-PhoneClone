@@ -45,6 +45,7 @@ enum class ScreenRoute {
     RECEIVER_SCAN,
     RECEIVER_PICKER,
     TRANSFER_PROGRESS,
+    USB_CONNECT,
     COMPLETION_REPORT
 }
 
