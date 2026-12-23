@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity() {
     private var pendingInstallAction: (() -> Unit)? = null
 
     private var showUsbRoleDialog by mutableStateOf(false)
+    private var showLocationPromptDialog by mutableStateOf(false)
 
     private val runtimePermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -62,7 +63,23 @@ class MainActivity : ComponentActivity() {
     private val allFilesAccessLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        launchPendingRoleFlow()
+        checkLocationAndLaunchPendingFlow()
+    }
+
+    private val locationSettingsLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (PermissionHelper.isLocationEnabled(this)) {
+            if (pendingRoleAfterPermissions != AppRole.NONE) {
+                launchPendingRoleFlow()
+            } else if (viewModel.uiState.value.currentScreen == ScreenRoute.SENDER_WAIT) {
+                viewModel.startSenderFlow()
+            }
+        } else {
+            pendingRoleAfterPermissions = AppRole.NONE
+            pendingUseUsbAfterPermissions = false
+            Toast.makeText(this, "يلزم تفعيل الموقع", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private val smsRoleLauncher = registerForActivityResult(
@@ -161,7 +178,18 @@ class MainActivity : ComponentActivity() {
                             peerDeviceName = state.transferProgress.peerDeviceName,
                             onTogglePasswordVisibility = viewModel::togglePasswordVisibility,
                             onSwitchToUsb = { viewModel.startUsbFlow(AppRole.SENDER) },
-                            onRetry = viewModel::startSenderFlow,
+                            onOpenLocationSettings = {
+                                locationSettingsLauncher.launch(PermissionHelper.createLocationSettingsIntent())
+                            },
+                            onRetry = {
+                                if (!PermissionHelper.isLocationEnabled(this@MainActivity)) {
+                                    pendingRoleAfterPermissions = AppRole.SENDER
+                                    pendingUseUsbAfterPermissions = false
+                                    showLocationPromptDialog = true
+                                } else {
+                                    viewModel.startSenderFlow()
+                                }
+                            },
                             onBack = viewModel::returnToHome
                         )
 
@@ -185,7 +213,7 @@ class MainActivity : ComponentActivity() {
                             usbBridgeState = state.usbBridgeState,
                             onSwitchToWifi = {
                                 if (state.role == AppRole.SENDER) {
-                                    viewModel.startSenderFlow()
+                                    requestPermissionsThenStart(AppRole.SENDER, useUsb = false)
                                 } else {
                                     requestPermissionsThenStart(AppRole.RECEIVER, useUsb = false)
                                 }
@@ -260,6 +288,40 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // حوار مختصر لتشغيل خدمة الموقع قبل إنشاء/مسح شبكة الواي فاي المباشر
+                if (showLocationPromptDialog) {
+                    AlertDialog(
+                        onDismissRequest = {
+                            showLocationPromptDialog = false
+                            pendingRoleAfterPermissions = AppRole.NONE
+                            pendingUseUsbAfterPermissions = false
+                        },
+                        title = { Text("تفعيل الموقع") },
+                        text = { Text("يلزم تشغيل الموقع (GPS) للربط عبر الواي فاي المباشر.") },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    showLocationPromptDialog = false
+                                    locationSettingsLauncher.launch(PermissionHelper.createLocationSettingsIntent())
+                                }
+                            ) {
+                                Text("تشغيل")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = {
+                                    showLocationPromptDialog = false
+                                    pendingRoleAfterPermissions = AppRole.NONE
+                                    pendingUseUsbAfterPermissions = false
+                                }
+                            ) {
+                                Text("إلغاء")
+                            }
+                        }
+                    )
+                }
+
                 if (showUsbRoleDialog) {
                     AlertDialog(
                         onDismissRequest = { showUsbRoleDialog = false },
@@ -330,6 +392,14 @@ class MainActivity : ComponentActivity() {
     private fun continueRoleFlowAfterPermissions() {
         if (!PermissionHelper.hasAllFilesAccess()) {
             allFilesAccessLauncher.launch(PermissionHelper.createAllFilesAccessIntent(this))
+        } else {
+            checkLocationAndLaunchPendingFlow()
+        }
+    }
+
+    private fun checkLocationAndLaunchPendingFlow() {
+        if (!pendingUseUsbAfterPermissions && !PermissionHelper.isLocationEnabled(this)) {
+            showLocationPromptDialog = true
         } else {
             launchPendingRoleFlow()
         }
