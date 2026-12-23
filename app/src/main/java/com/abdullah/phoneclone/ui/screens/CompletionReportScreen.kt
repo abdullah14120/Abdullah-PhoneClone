@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -39,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.abdullah.phoneclone.core.engine.CloneFinalReport
@@ -61,6 +63,7 @@ fun CompletionReportScreen(
     appInstallQueue: List<AppInstallUiItem>,
     isBatchInstalling: Boolean,
     shouldPromptRestoreSmsApp: Boolean,
+    onRetryFailedOnly: () -> Unit,
     onRestoreDefaultSmsApp: () -> Unit,
     onInstallAllApps: () -> Unit,
     onInstallSingleApp: (String) -> Unit,
@@ -68,6 +71,7 @@ fun CompletionReportScreen(
 ) {
     val extended = LocalExtendedColors.current
     val pendingAppsCount = appInstallQueue.count { it.status != AppInstallStatus.INSTALLED }
+    val failedCount = report?.totalFailedCount ?: 0
 
     Column(
         modifier = Modifier
@@ -81,12 +85,11 @@ fun CompletionReportScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // ملخص الإتمام
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 12.dp),
+                        .padding(vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(
@@ -123,10 +126,71 @@ fun CompletionReportScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = extended.subtleText
                     )
+
+                    if (report != null && report.skippedDuplicatesCount > 0) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = CloneColors.CyanAccent.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "تخطي ${report.skippedDuplicatesCount} مكرر (${FormatUtils.formatBytes(report.skippedDuplicatesBytes)})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = extended.cyanAccent,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
             }
 
-            // استعادة تطبيق الرسائل الافتراضي (سطر مضغوط بدون شرح)
+            // زر إعادة محاولة العناصر الفاشلة فقط
+            if (role == AppRole.RECEIVER && failedCount > 0) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = CloneColors.RoseError.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, CloneColors.RoseError.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = CloneColors.RoseError,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "تعذّر نقل $failedCount",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilledTonalButton(
+                                onClick = onRetryFailedOnly,
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("إعادة", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // استعادة تطبيق الرسائل الافتراضي
             if (role == AppRole.RECEIVER && shouldPromptRestoreSmsApp) {
                 item {
                     Surface(
@@ -216,8 +280,13 @@ fun CompletionReportScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 modifier = Modifier.weight(1f)
                             )
+                            val countSummary = buildString {
+                                append(catRep.succeeded)
+                                if (catRep.skipped > 0) append(" (+${catRep.skipped})")
+                                if (catRep.failed > 0) append(" / ${catRep.failed}!")
+                            }
                             Text(
-                                text = if (catRep.failed == 0) "${catRep.succeeded}" else "${catRep.succeeded} / ${catRep.failed}",
+                                text = countSummary,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (catRep.failed == 0) extended.success else extended.warning
                             )
