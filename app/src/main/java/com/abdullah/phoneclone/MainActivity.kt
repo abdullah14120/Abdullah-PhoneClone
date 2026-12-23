@@ -22,11 +22,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.abdullah.phoneclone.core.data.DefaultSmsRoleHelper
 import com.abdullah.phoneclone.core.protocol.DataCategory
 import com.abdullah.phoneclone.core.usb.UsbAccessoryAttachedActivity
 import com.abdullah.phoneclone.ui.screens.CategoryPickerScreen
 import com.abdullah.phoneclone.ui.screens.CompletionReportScreen
+import com.abdullah.phoneclone.ui.screens.HistoryScreen
 import com.abdullah.phoneclone.ui.screens.HomeScreen
 import com.abdullah.phoneclone.ui.screens.ReceiverScanScreen
 import com.abdullah.phoneclone.ui.screens.SenderScreen
@@ -93,6 +95,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleIncomingUsbIntent(intent)
@@ -118,9 +121,17 @@ class MainActivity : ComponentActivity() {
                         ScreenRoute.HOME -> HomeScreen(
                             isDarkTheme = state.isDarkTheme,
                             isVpnActive = state.isVpnWarningVisible,
+                            showRestoreSmsChip = state.shouldPromptRestoreSmsApp && state.isCurrentlyDefaultSmsApp,
                             connectionMode = state.connectionMode,
                             onSelectConnectionMode = viewModel::selectConnectionMode,
                             onToggleTheme = viewModel::toggleTheme,
+                            onOpenHistory = viewModel::openHistory,
+                            onRestoreDefaultSmsApp = {
+                                val restoreIntent = DefaultSmsRoleHelper.createRestoreDefaultSmsIntent(
+                                    state.previousDefaultSmsPackage
+                                )
+                                runCatching { startActivity(restoreIntent) }
+                            },
                             onSelectSender = {
                                 requestPermissionsThenStart(
                                     role = AppRole.SENDER,
@@ -133,6 +144,13 @@ class MainActivity : ComponentActivity() {
                                     useUsb = state.connectionMode == ConnectionMode.USB
                                 )
                             }
+                        )
+
+                        ScreenRoute.HISTORY -> HistoryScreen(
+                            records = state.historyRecords,
+                            onDeleteRecord = viewModel::deleteHistoryRecord,
+                            onClearAll = viewModel::clearAllHistory,
+                            onBack = viewModel::returnToHome
                         )
 
                         ScreenRoute.SENDER_WAIT -> SenderScreen(
