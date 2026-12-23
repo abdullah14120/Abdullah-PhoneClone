@@ -6,6 +6,8 @@ import com.abdullah.phoneclone.core.data.CallLogRepository
 import com.abdullah.phoneclone.core.data.ContactsRepository
 import com.abdullah.phoneclone.core.data.MediaRepository
 import com.abdullah.phoneclone.core.data.SmsRepository
+import com.abdullah.phoneclone.core.db.CompletedItemType
+import com.abdullah.phoneclone.core.db.SessionStatus
 import com.abdullah.phoneclone.core.installer.AppInstaller
 import com.abdullah.phoneclone.core.installer.InstallOutcome
 import com.abdullah.phoneclone.core.protocol.AppCatalogItem
@@ -18,6 +20,8 @@ import com.abdullah.phoneclone.core.server.CloneTransferClient
 import com.abdullah.phoneclone.core.server.DownloadedApkResult
 import com.abdullah.phoneclone.core.server.TransferSpeedMeter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -31,6 +35,7 @@ data class CategoryReport(
 )
 
 data class CloneFinalReport(
+    val sessionId: String = "",
     val totalBytesTransferred: Long,
     val durationMillis: Long,
     val categoryReports: List<CategoryReport>,
@@ -60,19 +65,21 @@ class CloneOrchestrator(
         get() = File(context.cacheDir, "phone_clone_tmp").apply { mkdirs() }
 
     /**
-     * ينفذ خطة الاستنساخ مع دعم:
-     * 1. الاستئناف الذكي من نقطة الانقطاع (Resume Checkpoint).
-     * 2. المقارنة التزايدية وتخطي المكررات (Incremental Sync).
-     * 3. تسجيل العناصر الفاشلة لإعادة محاولتها منفردة دون إعادة النقل الكامل.
+     * ينفذ خطة الاستنساخ مع قاعدة بيانات Room:
+     * - إدراج دفعي للملفات المكتملة في SQLite كل 20 ملفاً لتفادي أي عبء I/O
+     * - مقارنة تزايدية فورية + استئناف تلقائي + توثيق دائم في سجل النقل
      */
     suspend fun executeClonePlan(
         selectedCategories: Set<DataCategory>,
         selectedApps: List<AppCatalogItem>? = null,
         resumeCheckpoint: TransferCheckpoint? = null,
-        skipExistingDuplicates: Boolean = true
+        skipExistingDuplicates: Boolean = true,
+        connectionModeName: String = "WIFI"
     ): CloneFinalReport = withContext(Dispatchers.IO) {
         val summary = client.fetchDeviceSummary()
         val deviceKey = TransferCheckpointStore.deviceKey(summary)
+        val sessionId = resumeCheckpoint?.sessionId ?: TransferCheckpointStore.newSessionId()
+        val startedAt = System.currentTimeMillis()
 
         val completedCategories = resumeCheckpoint?.completedCategories?.toMutableSet() ?: mutableSetOf()
         val completedFileIds = ConcurrentHashMap.newKeySet<String>().apply {
@@ -89,7 +96,7 @@ class CloneOrchestrator(
         var totalSkippedCount = 0
         var totalSkippedBytes = 0L
 
-        // 1. فحص البيانات المنظمة
+        // 1. البيانات المنظمة
         listOf(DataCategory.CONTACTS, DataCategory.SMS, DataCategory.CALL_LOGS).forEach { cat ->
             if (cat in selectedCategories && cat !in completedCategories) {
                 val info = summary.categories.firstOrNull { it.category == cat }
@@ -100,7 +107,7 @@ class CloneOrchestrator(
             }
         }
 
-        // 2. فحص ومقارنة الوسائط والملفات تزايدياً
+        // 2. المقارنة التزايدية للوسائط والمستندات
         listOf(
             DataCategory.IMAGES,
             DataCategory.VIDEOS,
@@ -128,7 +135,7 @@ class CloneOrchestrator(
             }
         }
 
-        // 3. فحص ومقارنة التطبيقات تزايدياً
+        // 3. المقارنة التزايدية للتطبيقات
         val rawSelectedApps = if (DataCategory.APPS in selectedCategories) {
             selectedApps ?: client.fetchAppCatalog()
         } else {
@@ -155,28 +162,35 @@ class CloneOrchestrator(
 
         val failedMedia = mutableListOf<MediaFileItem>()
         val failedApps = mutableListOf<AppCatalogItem>()
+        val meter = TransferSpeedMeter(totalBytes.coerceAtLeast(1L))
+        val completedCounter = AtomicInteger(0)
 
-        fun persistCheckpoint(transferredBytes: Long) {
-            checkpointStore.save(
-                TransferCheckpoint(
-                    deviceKey = deviceKey,
-                    deviceName = summary.deviceName,
-                    selectedCategories = selectedCategories,
-                    selectedAppPackages = rawSelectedApps.map { it.packageName }.toSet(),
-                    completedCategories = completedCategories.toSet(),
-                    completedFileIds = completedFileIds.toSet(),
-                    completedAppPackages = completedAppPackages.toSet(),
-                    failedMediaItems = failedMedia.toList(),
-                    failedApps = failedApps.toList(),
-                    transferredBytes = transferredBytes
-                )
+        suspend fun persistSession(status: String, isResumable: Boolean) {
+            checkpointStore.upsertSessionSnapshot(
+                sessionId = sessionId,
+                deviceKey = deviceKey,
+                peerDeviceName = summary.deviceName,
+                role = "RECEIVER",
+                connectionMode = connectionModeName,
+                status = status,
+                isResumable = isResumable,
+                selectedCategories = selectedCategories,
+                selectedAppPackages = rawSelectedApps.map { it.packageName }.toSet(),
+                completedCategories = completedCategories.toSet(),
+                failedMediaItems = failedMedia.toList(),
+                failedApps = failedApps.toList(),
+                totalBytesTransferred = meter.currentTransferred(),
+                totalItemsSucceeded = completedCounter.get(),
+                totalItemsFailed = failedMedia.size + failedApps.size,
+                skippedDuplicatesCount = totalSkippedCount,
+                skippedDuplicatesBytes = totalSkippedBytes,
+                durationMillis = meter.elapsedMillis(),
+                startedAtMillis = startedAt
             )
         }
 
-        val meter = TransferSpeedMeter(totalBytes.coerceAtLeast(1L))
-        val completedCounter = AtomicInteger(0)
         client.notifyPlanStarted(selectedCategories.toList(), totalBytes, totalItems)
-        persistCheckpoint(0L)
+        persistSession(SessionStatus.IN_PROGRESS, isResumable = true)
 
         // 4. جهات الاتصال
         if (DataCategory.CONTACTS in selectedCategories && DataCategory.CONTACTS !in completedCategories) {
@@ -191,7 +205,7 @@ class CloneOrchestrator(
                 reports.add(CategoryReport(DataCategory.CONTACTS, 0, 1))
             }
             tmpFile.delete()
-            persistCheckpoint(meter.currentTransferred())
+            persistSession(SessionStatus.IN_PROGRESS, isResumable = true)
         }
 
         // 5. الرسائل النصية
@@ -207,7 +221,7 @@ class CloneOrchestrator(
                 reports.add(CategoryReport(DataCategory.SMS, 0, 1))
             }
             tmpFile.delete()
-            persistCheckpoint(meter.currentTransferred())
+            persistSession(SessionStatus.IN_PROGRESS, isResumable = true)
         }
 
         // 6. سجل المكالمات
@@ -223,14 +237,30 @@ class CloneOrchestrator(
                 reports.add(CategoryReport(DataCategory.CALL_LOGS, 0, 1))
             }
             tmpFile.delete()
-            persistCheckpoint(meter.currentTransferred())
+            persistSession(SessionStatus.IN_PROGRESS, isResumable = true)
         }
 
-        // 7. الوسائط والملفات بالتوازي + حفظ نقطة الاستئناف كل 12 ملفاً
+        // 7. الوسائط والملفات مع إدراج دفعي سريع في Room SQLite
+        val batchMutex = Mutex()
+        val pendingDbBatch = ArrayList<Pair<String, Long>>(DB_BATCH_FLUSH_SIZE)
+
+        suspend fun flushMediaDbBatch(force: Boolean) {
+            val toWrite: List<Pair<String, Long>> = batchMutex.withLock {
+                if (pendingDbBatch.isEmpty() || (!force && pendingDbBatch.size < DB_BATCH_FLUSH_SIZE)) {
+                    emptyList()
+                } else {
+                    pendingDbBatch.toList().also { pendingDbBatch.clear() }
+                }
+            }
+            if (toWrite.isNotEmpty()) {
+                checkpointStore.markItemsCompletedBatch(deviceKey, CompletedItemType.MEDIA, toWrite)
+                persistSession(SessionStatus.IN_PROGRESS, isResumable = true)
+            }
+        }
+
         mediaQueues.forEach { (category, items) ->
             if (client.progressState.value.isCancelled) return@forEach
             val succeededInCategory = ConcurrentHashMap.newKeySet<String>()
-            val flushCounter = AtomicInteger(0)
 
             val (ok, fail) = client.downloadMediaBatch(
                 category = category,
@@ -244,11 +274,13 @@ class CloneOrchestrator(
                     mediaRepo.notifyMediaScanner(file, item.mimeType)
                     succeededInCategory.add(item.id)
                     completedFileIds.add(item.id)
-                    if (flushCounter.incrementAndGet() % CHECKPOINT_FLUSH_INTERVAL == 0) {
-                        persistCheckpoint(meter.currentTransferred())
+                    batchMutex.withLock {
+                        pendingDbBatch.add(item.id to item.sizeBytes)
                     }
+                    flushMediaDbBatch(force = false)
                 }
             )
+            flushMediaDbBatch(force = true)
 
             if (!client.progressState.value.isCancelled) {
                 val categoryFailed = items.filter { it.id !in succeededInCategory }
@@ -258,7 +290,7 @@ class CloneOrchestrator(
                 }
             }
             reports.add(CategoryReport(category, ok, fail))
-            persistCheckpoint(meter.currentTransferred())
+            persistSession(SessionStatus.IN_PROGRESS, isResumable = true)
         }
 
         // 8. تنزيل حزم التطبيقات (APK + Split ZIP)
@@ -280,13 +312,18 @@ class CloneOrchestrator(
                 if (downloaded != null) {
                     downloadedApps.add(downloaded)
                     completedAppPackages.add(app.packageName)
+                    checkpointStore.markItemsCompletedBatch(
+                        deviceKey = deviceKey,
+                        itemType = CompletedItemType.APP,
+                        items = listOf(app.packageName to app.totalSizeBytes)
+                    )
                     okApps++
                     completedCounter.incrementAndGet()
                 } else {
                     failedApps.add(app)
                     failApps++
                 }
-                persistCheckpoint(meter.currentTransferred())
+                persistSession(SessionStatus.IN_PROGRESS, isResumable = true)
             }
             if (failApps == 0 && !client.progressState.value.isCancelled) {
                 completedCategories.add(DataCategory.APPS)
@@ -297,12 +334,18 @@ class CloneOrchestrator(
         val totalSucceeded = reports.sumOf { it.succeeded }
         val totalFailed = reports.sumOf { it.failed }
         val duration = meter.elapsedMillis()
+        val wasCancelled = client.progressState.value.isCancelled
 
-        // إذا اكتملت كل العناصر دون فشل أو إلغاء ننظف نقطة الاستئناف تلقائياً
-        if (!client.progressState.value.isCancelled && failedMedia.isEmpty() && failedApps.isEmpty()) {
-            checkpointStore.clear(deviceKey)
-        } else {
-            persistCheckpoint(meter.currentTransferred())
+        val finalStatus = when {
+            wasCancelled -> SessionStatus.CANCELLED
+            failedMedia.isEmpty() && failedApps.isEmpty() -> SessionStatus.COMPLETED
+            else -> SessionStatus.PARTIAL
+        }
+        val keepResumable = finalStatus != SessionStatus.COMPLETED
+
+        persistSession(finalStatus, isResumable = keepResumable)
+        if (!keepResumable) {
+            checkpointStore.clearResumableForDevice(deviceKey)
         }
 
         client.notifyCompleted(
@@ -313,6 +356,7 @@ class CloneOrchestrator(
         )
 
         CloneFinalReport(
+            sessionId = sessionId,
             totalBytesTransferred = meter.currentTransferred(),
             durationMillis = duration,
             categoryReports = reports,
@@ -325,10 +369,11 @@ class CloneOrchestrator(
     }
 
     /**
-     * إعادة محاولة نقل العناصر الفاشلة فقط (مع استئناف أي ملفات .part عبر HTTP Range).
+     * إعادة محاولة نقل العناصر الفاشلة فقط وتحديث سجل الجلسة في Room.
      */
     suspend fun retryFailedOnly(
-        previousReport: CloneFinalReport
+        previousReport: CloneFinalReport,
+        connectionModeName: String = "WIFI"
     ): CloneFinalReport = withContext(Dispatchers.IO) {
         val summary = client.fetchDeviceSummary()
         val deviceKey = TransferCheckpointStore.deviceKey(summary)
@@ -351,7 +396,7 @@ class CloneOrchestrator(
 
         retryMediaByCategory.forEach { (category, items) ->
             if (client.progressState.value.isCancelled) return@forEach
-            val succeededIds = ConcurrentHashMap.newKeySet<String>()
+            val succeededItems = ConcurrentHashMap<String, Long>()
             val (ok, _) = client.downloadMediaBatch(
                 category = category,
                 items = items,
@@ -362,11 +407,18 @@ class CloneOrchestrator(
                 totalBytes = totalBytes,
                 onFileDownloaded = { item, file ->
                     mediaRepo.notifyMediaScanner(file, item.mimeType)
-                    succeededIds.add(item.id)
+                    succeededItems[item.id] = item.sizeBytes
                 }
             )
+            if (succeededItems.isNotEmpty()) {
+                checkpointStore.markItemsCompletedBatch(
+                    deviceKey,
+                    CompletedItemType.MEDIA,
+                    succeededItems.entries.map { it.key to it.value }
+                )
+            }
             retrySuccessPerCat[category] = ok
-            remainingFailedMedia.addAll(items.filter { it.id !in succeededIds })
+            remainingFailedMedia.addAll(items.filter { it.id !in succeededItems })
         }
 
         if (retryApps.isNotEmpty() && !client.progressState.value.isCancelled) {
@@ -384,6 +436,11 @@ class CloneOrchestrator(
                 )
                 if (downloaded != null) {
                     newlyDownloadedApps.add(downloaded)
+                    checkpointStore.markItemsCompletedBatch(
+                        deviceKey,
+                        CompletedItemType.APP,
+                        listOf(app.packageName to app.totalSizeBytes)
+                    )
                     okApps++
                     completedCounter.incrementAndGet()
                 } else {
@@ -405,12 +462,35 @@ class CloneOrchestrator(
             )
         }
 
-        if (remainingFailedMedia.isEmpty() && remainingFailedApps.isEmpty()) {
-            checkpointStore.clear(deviceKey)
-        }
-
         val totalTransferred = previousReport.totalBytesTransferred + meter.currentTransferred()
         val totalDuration = previousReport.durationMillis + meter.elapsedMillis()
+        val allCleared = remainingFailedMedia.isEmpty() && remainingFailedApps.isEmpty()
+
+        val sessionId = previousReport.sessionId.ifBlank { TransferCheckpointStore.newSessionId() }
+        checkpointStore.upsertSessionSnapshot(
+            sessionId = sessionId,
+            deviceKey = deviceKey,
+            peerDeviceName = summary.deviceName,
+            role = "RECEIVER",
+            connectionMode = connectionModeName,
+            status = if (allCleared) SessionStatus.COMPLETED else SessionStatus.PARTIAL,
+            isResumable = !allCleared,
+            selectedCategories = mergedReports.map { it.category }.toSet(),
+            selectedAppPackages = emptySet(),
+            completedCategories = mergedReports.filter { it.failed == 0 }.map { it.category }.toSet(),
+            failedMediaItems = remainingFailedMedia,
+            failedApps = remainingFailedApps,
+            totalBytesTransferred = totalTransferred,
+            totalItemsSucceeded = mergedReports.sumOf { it.succeeded },
+            totalItemsFailed = remainingFailedMedia.size + remainingFailedApps.size,
+            skippedDuplicatesCount = previousReport.skippedDuplicatesCount,
+            skippedDuplicatesBytes = previousReport.skippedDuplicatesBytes,
+            durationMillis = totalDuration,
+            startedAtMillis = System.currentTimeMillis() - totalDuration
+        )
+        if (allCleared) {
+            checkpointStore.clearResumableForDevice(deviceKey)
+        }
 
         client.notifyCompleted(
             totalTransferredBytes = totalTransferred,
@@ -420,6 +500,7 @@ class CloneOrchestrator(
         )
 
         previousReport.copy(
+            sessionId = sessionId,
             totalBytesTransferred = totalTransferred,
             durationMillis = totalDuration,
             categoryReports = mergedReports,
@@ -449,6 +530,6 @@ class CloneOrchestrator(
     }
 
     companion object {
-        private const val CHECKPOINT_FLUSH_INTERVAL = 12
+        private const val DB_BATCH_FLUSH_SIZE = 20
     }
 }
