@@ -27,6 +27,11 @@ import com.abdullah.phoneclone.core.qr.QrCodeGenerator
 import com.abdullah.phoneclone.core.qr.QrPayload
 import com.abdullah.phoneclone.core.server.CloneHttpServer
 import com.abdullah.phoneclone.core.server.CloneTransferClient
+import com.abdullah.phoneclone.core.usb.UsbAoaManager
+import com.abdullah.phoneclone.core.usb.UsbBridgeState
+import com.abdullah.phoneclone.core.usb.UsbLinkState
+import com.abdullah.phoneclone.core.usb.UsbTcpBridge
+import com.abdullah.phoneclone.core.usb.UsbTransport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -39,13 +44,15 @@ import kotlinx.coroutines.withContext
 
 enum class AppRole { NONE, SENDER, RECEIVER }
 
+enum class ConnectionMode { WIFI, USB }
+
 enum class ScreenRoute {
     HOME,
     SENDER_WAIT,
     RECEIVER_SCAN,
+    USB_CONNECT,
     RECEIVER_PICKER,
     TRANSFER_PROGRESS,
-    USB_CONNECT,
     COMPLETION_REPORT
 }
 
@@ -64,19 +71,21 @@ data class AppInstallUiItem(
 data class PhoneCloneUiState(
     val currentScreen: ScreenRoute = ScreenRoute.HOME,
     val role: AppRole = AppRole.NONE,
+    val connectionMode: ConnectionMode = ConnectionMode.WIFI,
     val isDarkTheme: Boolean = true,
     val isVpnWarningVisible: Boolean = false,
 
-    val usbLinkState: UsbLinkState = UsbLinkState.WaitingForCable,
-    val usbBridgeState: UsbBridgeState = UsbBridgeState.Idle,
-
-    // حالة الهاتف القديم (المرسِل)
+    // Wi-Fi Sender
     val hotspotState: HotspotState = HotspotState.Idle,
     val qrPayload: QrPayload? = null,
     val qrBitmap: Bitmap? = null,
     val isPasswordVisible: Boolean = false,
 
-    // حالة الهاتف الجديد (المستقبِل)
+    // USB-C
+    val usbLinkState: UsbLinkState = UsbLinkState.WaitingForCable,
+    val usbBridgeState: UsbBridgeState = UsbBridgeState.Idle,
+
+    // Receiver
     val wifiConnectState: WifiConnectState = WifiConnectState.Idle,
     val activeConnectionHostIp: String = "",
     val activeConnectionPort: Int = CloneHttpServer.DEFAULT_PORT,
@@ -98,14 +107,14 @@ data class PhoneCloneUiState(
     val selectedAppPackages: Set<String> = emptySet(),
     val receiverFreeBytes: Long = 0L,
 
-    // حالة الرسائل الافتراضية
+    // Default SMS Role
     val previousDefaultSmsPackage: String? = null,
     val shouldPromptRestoreSmsApp: Boolean = false,
 
-    // حالة النقل المشتركة (المتزامنة بين الهاتفين)
+    // Transfer Progress
     val transferProgress: TransferProgressState = TransferProgressState(),
 
-    // حالة التقرير وتثبيت التطبيقات
+    // Report & App Install
     val finalReport: CloneFinalReport? = null,
     val appInstallQueue: List<AppInstallUiItem> = emptyList(),
     val isBatchInstalling: Boolean = false
@@ -116,19 +125,18 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
     private val appContext = application.applicationContext
     private val hotspotManager = HotspotManager(appContext)
     private val wifiConnector = WifiConnector(appContext)
+    private val usbAoaManager = UsbAoaManager(appContext)
 
     private var httpServer: CloneHttpServer? = null
     private var transferClient: CloneTransferClient? = null
     private var orchestrator: CloneOrchestrator? = null
+    private var usbBridge: UsbTcpBridge? = null
 
     private var hotspotObserverJob: Job? = null
     private var serverProgressJob: Job? = null
     private var wifiObserverJob: Job? = null
     private var clientProgressJob: Job? = null
     private var activeTransferJob: Job? = null
-
-    private val usbAoaManager = UsbAoaManager(appContext)
-    private var usbBridge: UsbTcpBridge? = null
     private var usbObserverJob: Job? = null
     private var usbBridgeObserverJob: Job? = null
 
@@ -144,6 +152,10 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { it.copy(isDarkTheme = !it.isDarkTheme) }
     }
 
+    fun selectConnectionMode(mode: ConnectionMode) {
+        _uiState.update { it.copy(connectionMode = mode) }
+    }
+
     fun refreshEnvironmentChecks() {
         _uiState.update {
             it.copy(
@@ -157,13 +169,14 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { it.copy(isPasswordVisible = !it.isPasswordVisible) }
     }
 
-    // ==================== مسار الهاتف القديم (المرسِل) ====================
+    // ==================== Wi-Fi Sender ====================
 
     fun startSenderFlow() {
         cleanupSession()
         _uiState.update {
             it.copy(
                 role = AppRole.SENDER,
+                connectionMode = ConnectionMode.WIFI,
                 currentScreen = ScreenRoute.SENDER_WAIT,
                 hotspotState = HotspotState.Starting,
                 qrPayload = null,
@@ -207,43 +220,47 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                     qrBitmap = qrBitmap
                 )
             }
+            observeServerProgress(server)
+        }
+    }
 
-            serverProgressJob?.cancel()
-            serverProgressJob = viewModelScope.launch {
-                server.progressState.collect { progress ->
-                    _uiState.update { state ->
-                        val nextScreen = when {
-                            progress.isCompleted -> ScreenRoute.COMPLETION_REPORT
-                            progress.isRunning -> ScreenRoute.TRANSFER_PROGRESS
-                            else -> state.currentScreen
-                        }
-                        state.copy(
-                            transferProgress = progress,
-                            currentScreen = nextScreen
-                        )
+    private fun observeServerProgress(server: CloneHttpServer) {
+        serverProgressJob?.cancel()
+        serverProgressJob = viewModelScope.launch {
+            server.progressState.collect { progress ->
+                _uiState.update { state ->
+                    val nextScreen = when {
+                        progress.isCompleted -> ScreenRoute.COMPLETION_REPORT
+                        progress.isRunning -> ScreenRoute.TRANSFER_PROGRESS
+                        else -> state.currentScreen
                     }
-                    if (progress.isRunning) {
-                        TransferForegroundService.updateProgress(
-                            context = appContext,
-                            title = "جارٍ إرسال البيانات (${progress.percent}%)",
-                            subtitle = progress.currentItemName.ifBlank { "متصل بـ ${progress.peerDeviceName}" },
-                            progress = progress.percent
-                        )
-                    } else if (progress.isCompleted || progress.isCancelled) {
-                        TransferForegroundService.stop(appContext)
-                    }
+                    state.copy(
+                        transferProgress = progress,
+                        currentScreen = nextScreen
+                    )
+                }
+                if (progress.isRunning) {
+                    TransferForegroundService.updateProgress(
+                        context = appContext,
+                        title = "إرسال البيانات (${progress.percent}%)",
+                        subtitle = progress.currentItemName.ifBlank { progress.peerDeviceName },
+                        progress = progress.percent
+                    )
+                } else if (progress.isCompleted || progress.isCancelled) {
+                    TransferForegroundService.stop(appContext)
                 }
             }
         }
     }
 
-    // ==================== مسار الهاتف الجديد (المستقبِل) ====================
+    // ==================== Wi-Fi Receiver ====================
 
     fun startReceiverFlow() {
         cleanupSession()
         _uiState.update {
             it.copy(
                 role = AppRole.RECEIVER,
+                connectionMode = ConnectionMode.WIFI,
                 currentScreen = ScreenRoute.RECEIVER_SCAN,
                 wifiConnectState = WifiConnectState.Idle,
                 connectionError = null,
@@ -282,7 +299,6 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun connectToSender(payload: QrPayload) {
-        // تجنب إعادة التشغيل إن كنا نتصل حالياً
         if (_uiState.value.wifiConnectState is WifiConnectState.Connecting || _uiState.value.isLoadingCatalog) {
             return
         }
@@ -326,6 +342,83 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         wifiConnector.connect(payload.ssid, payload.password)
     }
 
+    // ==================== USB-C Flow ====================
+
+    fun startUsbFlow(role: AppRole) {
+        cleanupSession()
+        _uiState.update {
+            it.copy(
+                role = role,
+                connectionMode = ConnectionMode.USB,
+                currentScreen = ScreenRoute.USB_CONNECT,
+                usbLinkState = UsbLinkState.WaitingForCable,
+                usbBridgeState = UsbBridgeState.Idle,
+                connectionError = null,
+                isLoadingCatalog = false,
+                remoteSummary = null,
+                remoteApps = emptyList(),
+                finalReport = null,
+                appInstallQueue = emptyList(),
+                transferProgress = TransferProgressState(),
+                receiverFreeBytes = queryFreeStorageBytes()
+            )
+        }
+
+        usbObserverJob = viewModelScope.launch {
+            usbAoaManager.state.collect { linkState ->
+                _uiState.update { it.copy(usbLinkState = linkState) }
+                if (linkState is UsbLinkState.Connected && usbBridge == null) {
+                    startUsbTcpBridge(linkState.transport, role)
+                }
+            }
+        }
+        usbAoaManager.startMonitoring()
+    }
+
+    private suspend fun startUsbTcpBridge(transport: UsbTransport, role: AppRole) {
+        withContext(Dispatchers.IO) {
+            val isSender = role == AppRole.SENDER
+            var serverPort = 0
+            var token = ""
+
+            if (isSender) {
+                token = QrPayload.generateToken()
+                val dataSource = LocalDataSourceProvider(appContext)
+                val server = CloneHttpServer(dataSource = dataSource, sessionToken = token)
+                serverPort = server.start()
+                httpServer = server
+                observeServerProgress(server)
+            }
+
+            val bridge = UsbTcpBridge(
+                transport = transport,
+                isSenderRole = isSender,
+                senderServerPort = serverPort,
+                sessionToken = token
+            )
+            usbBridge = bridge
+
+            usbBridgeObserverJob?.cancel()
+            usbBridgeObserverJob = viewModelScope.launch {
+                bridge.state.collect { bState ->
+                    _uiState.update { it.copy(usbBridgeState = bState) }
+                    if (bState is UsbBridgeState.ReceiverProxyReady) {
+                        authenticateAndLoadCatalog(
+                            hostIp = "127.0.0.1",
+                            fallbackIp = "127.0.0.1",
+                            port = bState.localProxyPort,
+                            token = bState.token,
+                            peerName = bState.peerDeviceName
+                        )
+                    }
+                }
+            }
+            bridge.start()
+        }
+    }
+
+    // ==================== Handshake & Catalog ====================
+
     private fun authenticateAndLoadCatalog(
         hostIp: String,
         fallbackIp: String,
@@ -342,9 +435,8 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
             var connectedClient: CloneTransferClient? = null
             var connectedIp = hostIp
 
-            // محاولات ذكية متدرجة لأن نظام أندرويد يحتاج ~1 ثانية لتثبيت توجيه الشبكة بعد onAvailable
             outer@ for (attempt in 0 until 5) {
-                if (attempt > 0) delay(900L)
+                if (attempt > 0) delay(850L)
                 for (ip in candidates) {
                     val candidate = CloneTransferClient(appContext, ip, port, token)
                     val ok = candidate.connectAndAuthenticate(peerName)
@@ -362,7 +454,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                 _uiState.update {
                     it.copy(
                         isLoadingCatalog = false,
-                        connectionError = "تعذّر الوصول لخادم الهاتف القديم. تأكد من تعطيل VPN وقرب الهاتفين ثم أعد المحاولة."
+                        connectionError = "تعذّر الوصول للجهاز الآخر"
                     )
                 }
                 return@launch
@@ -405,14 +497,14 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                 _uiState.update {
                     it.copy(
                         isLoadingCatalog = false,
-                        connectionError = "فشل قراءة بيانات الهاتف القديم: ${e.localizedMessage}"
+                        connectionError = "تعذّر قراءة البيانات"
                     )
                 }
             }
         }
     }
 
-    // ==================== اختيار الفئات والتطبيقات ====================
+    // ==================== Selection ====================
 
     fun toggleCategory(category: DataCategory) {
         _uiState.update { state ->
@@ -462,7 +554,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         return sum
     }
 
-    // ==================== تنفيذ خطة الاستنساخ ====================
+    // ==================== Transfer Execution ====================
 
     fun startCloningExecution() {
         val currentOrchestrator = orchestrator ?: return
@@ -514,7 +606,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                     it.copy(
                         transferProgress = it.transferProgress.copy(
                             isRunning = false,
-                            errorMessage = e.localizedMessage ?: "حدث خطأ غير متوقع أثناء النقل"
+                            errorMessage = e.localizedMessage ?: "توقف النقل"
                         )
                     )
                 }
@@ -534,7 +626,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    // ==================== تثبيت التطبيقات القياسي المتسلسل ====================
+    // ==================== App Installation ====================
 
     fun installSingleApp(packageName: String, onConfirmIntent: (Intent) -> Unit) {
         val currentOrchestrator = orchestrator ?: return
@@ -589,93 +681,18 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun startUsbFlow(role: AppRole) {
-    cleanupSession()
-    _uiState.update {
-        it.copy(
-            role = role,
-            currentScreen = ScreenRoute.USB_CONNECT,
-            usbLinkState = UsbLinkState.WaitingForCable,
-            usbBridgeState = UsbBridgeState.Idle,
-            transferProgress = TransferProgressState()
-        )
-    }
-
-    usbObserverJob = viewModelScope.launch {
-        usbAoaManager.state.collect { linkState ->
-            _uiState.update { it.copy(usbLinkState = linkState) }
-            if (linkState is UsbLinkState.Connected && usbBridge == null) {
-                startUsbTcpBridge(linkState.transport, role)
-            }
-        }
-    }
-    usbAoaManager.startMonitoring()
-}
-
-private suspend fun startUsbTcpBridge(transport: UsbTransport, role: AppRole) {
-    withContext(Dispatchers.IO) {
-        val isSender = role == AppRole.SENDER
-        var serverPort = 0
-        var token = ""
-
-        if (isSender) {
-            token = QrPayload.generateToken()
-            val dataSource = LocalDataSourceProvider(appContext)
-            val server = CloneHttpServer(dataSource = dataSource, sessionToken = token)
-            serverPort = server.start()
-            httpServer = server
-
-            serverProgressJob?.cancel()
-            serverProgressJob = viewModelScope.launch {
-                server.progressState.collect { progress ->
-                    _uiState.update { state ->
-                        val nextScreen = when {
-                            progress.isCompleted -> ScreenRoute.COMPLETION_REPORT
-                            progress.isRunning -> ScreenRoute.TRANSFER_PROGRESS
-                            else -> state.currentScreen
-                        }
-                        state.copy(transferProgress = progress, currentScreen = nextScreen)
-                    }
-                }
-            }
-        }
-
-        val bridge = UsbTcpBridge(
-            transport = transport,
-            isSenderRole = isSender,
-            senderServerPort = serverPort,
-            sessionToken = token
-        )
-        usbBridge = bridge
-
-        usbBridgeObserverJob?.cancel()
-        usbBridgeObserverJob = viewModelScope.launch {
-            bridge.state.collect { bState ->
-                _uiState.update { it.copy(usbBridgeState = bState) }
-                if (bState is UsbBridgeState.ReceiverProxyReady) {
-                    authenticateAndLoadCatalog(
-                        hostIp = "127.0.0.1",
-                        fallbackIp = "127.0.0.1",
-                        port = bState.localProxyPort,
-                        token = bState.token,
-                        peerName = bState.peerDeviceName
-                    )
-                }
-            }
-        }
-        bridge.start()
-    }
-}
-
-    // ==================== إنهاء الجلسة والتنظيف ====================
+    // ==================== Cleanup ====================
 
     fun returnToHome() {
+        val keepDark = _uiState.value.isDarkTheme
+        val keepMode = _uiState.value.connectionMode
         cleanupSession()
         _uiState.update {
             PhoneCloneUiState(
                 currentScreen = ScreenRoute.HOME,
                 role = AppRole.NONE,
-                isDarkTheme = it.isDarkTheme,
+                connectionMode = keepMode,
+                isDarkTheme = keepDark,
                 isVpnWarningVisible = NetworkUtils.isVpnActive(appContext),
                 receiverFreeBytes = queryFreeStorageBytes()
             )
@@ -688,12 +705,8 @@ private suspend fun startUsbTcpBridge(transport: UsbTransport, role: AppRole) {
         serverProgressJob?.cancel()
         wifiObserverJob?.cancel()
         clientProgressJob?.cancel()
-
         usbObserverJob?.cancel()
         usbBridgeObserverJob?.cancel()
-        runCatching { usbBridge?.close() }
-        usbBridge = null
-        runCatching { usbAoaManager.stopMonitoring() }
 
         runCatching { httpServer?.stop() }
         httpServer = null
@@ -704,8 +717,12 @@ private suspend fun startUsbTcpBridge(transport: UsbTransport, role: AppRole) {
         runCatching { orchestrator?.cleanupTempFiles() }
         orchestrator = null
 
+        runCatching { usbBridge?.close() }
+        usbBridge = null
+
         runCatching { hotspotManager.stopHotspot() }
         runCatching { wifiConnector.disconnect() }
+        runCatching { usbAoaManager.stopMonitoring() }
         runCatching { TransferForegroundService.stop(appContext) }
     }
 
