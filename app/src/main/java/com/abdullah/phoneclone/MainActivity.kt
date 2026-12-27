@@ -3,6 +3,7 @@ package com.abdullah.phoneclone
 import android.content.Intent
 import android.hardware.usb.UsbManager
 import android.os.Bundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -18,6 +19,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -120,6 +122,23 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by viewModel.uiState.collectAsState()
 
+            val keepAwake = state.currentScreen in setOf(
+                ScreenRoute.SENDER_WAIT,
+                ScreenRoute.RECEIVER_SCAN,
+                ScreenRoute.USB_CONNECT,
+                ScreenRoute.TRANSFER_PROGRESS
+            )
+            DisposableEffect(keepAwake) {
+                if (keepAwake) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                onDispose {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+
             PhoneCloneTheme(darkTheme = state.isDarkTheme) {
                 BackHandler(enabled = state.currentScreen != ScreenRoute.HOME) {
                     if (state.currentScreen != ScreenRoute.TRANSFER_PROGRESS) {
@@ -174,6 +193,7 @@ class MainActivity : ComponentActivity() {
                             hotspotState = state.hotspotState,
                             qrPayload = state.qrPayload,
                             qrBitmap = state.qrBitmap,
+                            isBleAdvertising = state.isBleAdvertising,
                             isPasswordVisible = state.isPasswordVisible,
                             peerDeviceName = state.transferProgress.peerDeviceName,
                             onTogglePasswordVisibility = viewModel::togglePasswordVisibility,
@@ -182,7 +202,7 @@ class MainActivity : ComponentActivity() {
                                 locationSettingsLauncher.launch(PermissionHelper.createLocationSettingsIntent())
                             },
                             onRetry = {
-                                if (!PermissionHelper.isLocationEnabled(this@MainActivity)) {
+                                if (PermissionHelper.needsLocationBeforeWirelessStart(this@MainActivity)) {
                                     pendingRoleAfterPermissions = AppRole.SENDER
                                     pendingUseUsbAfterPermissions = false
                                     showLocationPromptDialog = true
@@ -197,11 +217,14 @@ class MainActivity : ComponentActivity() {
                             hasCameraPermission = PermissionHelper.hasCameraPermission(this@MainActivity),
                             wifiConnectState = state.wifiConnectState,
                             isLoadingCatalog = state.isLoadingCatalog,
+                            isBleConnecting = state.isBleConnecting,
+                            nearbyBlePeers = state.nearbyBlePeers,
                             connectionError = state.connectionError,
                             onRequestCameraPermission = {
                                 requestPermissionsThenStart(AppRole.RECEIVER, useUsb = false)
                             },
                             onQrScanned = viewModel::onQrScanned,
+                            onSelectBlePeer = viewModel::connectViaBlePeer,
                             onManualConnect = viewModel::connectManually,
                             onSwitchToUsb = { viewModel.startUsbFlow(AppRole.RECEIVER) },
                             onBack = viewModel::returnToHome
@@ -398,7 +421,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun checkLocationAndLaunchPendingFlow() {
-        if (!pendingUseUsbAfterPermissions && !PermissionHelper.isLocationEnabled(this)) {
+        if (!pendingUseUsbAfterPermissions && PermissionHelper.needsLocationBeforeWirelessStart(this)) {
             showLocationPromptDialog = true
         } else {
             launchPendingRoleFlow()
