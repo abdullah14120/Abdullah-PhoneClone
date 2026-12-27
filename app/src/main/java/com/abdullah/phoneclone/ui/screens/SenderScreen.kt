@@ -1,6 +1,11 @@
 package com.abdullah.phoneclone.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.provider.Settings
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -25,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Keyboard
@@ -42,6 +48,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +79,7 @@ fun SenderScreen(
     hotspotState: HotspotState,
     qrPayload: QrPayload?,
     qrBitmap: Bitmap?,
+    isBleAdvertising: Boolean,
     isPasswordVisible: Boolean,
     peerDeviceName: String,
     onTogglePasswordVisibility: () -> Unit,
@@ -84,6 +92,28 @@ fun SenderScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var showManualDetails by remember { mutableStateOf(false) }
+
+    // رفع سطوع الشاشة تلقائياً (>= 78%) أثناء عرض رمز الـ QR وإعادته للوضع الطبيعي عند المغادرة (مستوحى من Smart Switch)
+    val shouldBoostBrightness = hotspotState is HotspotState.Running && qrBitmap != null
+    DisposableEffect(shouldBoostBrightness) {
+        val activity = context.findActivity()
+        val window = activity?.window
+        if (shouldBoostBrightness && window != null) {
+            val currentSys = runCatching {
+                Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
+            }.getOrDefault(0.5f)
+            val lp = window.attributes
+            lp.screenBrightness = maxOf(0.78f, currentSys.coerceIn(0.1f, 1.0f))
+            window.attributes = lp
+        }
+        onDispose {
+            if (window != null) {
+                val lp = window.attributes
+                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                window.attributes = lp
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -238,32 +268,60 @@ fun SenderScreen(
             }
 
             is HotspotState.Running -> {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (peerDeviceName.isNotEmpty()) {
-                        CloneColors.EmeraldSuccess.copy(alpha = 0.15f)
-                    } else {
-                        CloneColors.CyanAccent.copy(alpha = 0.14f)
-                    }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (peerDeviceName.isNotEmpty()) {
+                            CloneColors.EmeraldSuccess.copy(alpha = 0.15f)
+                        } else {
+                            CloneColors.CyanAccent.copy(alpha = 0.14f)
+                        }
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (peerDeviceName.isNotEmpty()) extended.success else extended.cyanAccent
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (peerDeviceName.isNotEmpty()) extended.success else extended.cyanAccent
+                                    )
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = when {
+                                    peerDeviceName.isNotEmpty() -> peerDeviceName
+                                    hotspotState.isWifiDirect -> "Wi-Fi Direct"
+                                    else -> "امسح الرمز"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (peerDeviceName.isNotEmpty()) extended.success else extended.cyanAccent
+                            )
+                        }
+                    }
+
+                    if (isBleAdvertising) {
+                        Surface(
+                            shape = CircleShape,
+                            color = CloneColors.IndigoPrimary.copy(alpha = 0.16f)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bluetooth,
+                                    contentDescription = "BLE",
+                                    tint = CloneColors.IndigoBright,
+                                    modifier = Modifier.size(16.dp)
                                 )
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (peerDeviceName.isNotEmpty()) peerDeviceName else "امسح الرمز",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (peerDeviceName.isNotEmpty()) extended.success else extended.cyanAccent
-                        )
+                            }
+                        }
                     }
                 }
 
@@ -408,6 +466,12 @@ fun SenderScreen(
 
         Spacer(modifier = Modifier.height(20.dp))
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Composable
