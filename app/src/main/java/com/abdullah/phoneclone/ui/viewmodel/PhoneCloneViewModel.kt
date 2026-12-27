@@ -9,6 +9,8 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.abdullah.phoneclone.core.ble.BleQuickSetupManager
+import com.abdullah.phoneclone.core.ble.NearbyBlePeer
 import com.abdullah.phoneclone.core.data.DefaultSmsRoleHelper
 import com.abdullah.phoneclone.core.data.LocalDataSourceProvider
 import com.abdullah.phoneclone.core.engine.CloneFinalReport
@@ -86,6 +88,9 @@ data class PhoneCloneUiState(
     val qrPayload: QrPayload? = null,
     val qrBitmap: Bitmap? = null,
     val isPasswordVisible: Boolean = false,
+    val isBleAdvertising: Boolean = false,
+    val nearbyBlePeers: List<NearbyBlePeer> = emptyList(),
+    val isBleConnecting: Boolean = false,
 
     // USB-C
     val usbLinkState: UsbLinkState = UsbLinkState.WaitingForCable,
@@ -138,6 +143,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
     private val hotspotManager = HotspotManager(appContext)
     private val wifiConnector = WifiConnector(appContext)
     private val usbAoaManager = UsbAoaManager(appContext)
+    private val bleQuickSetup = BleQuickSetupManager(appContext)
     private val checkpointStore = TransferCheckpointStore(appContext)
     private val preferences = AppPreferences(appContext)
 
@@ -189,6 +195,18 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             checkpointStore.observeHistory().collect { records ->
                 _uiState.update { it.copy(historyRecords = records) }
+            }
+        }
+
+        // مراقبة بث واكتشاف BLE القريب
+        viewModelScope.launch {
+            bleQuickSetup.isAdvertising.collect { adv ->
+                _uiState.update { it.copy(isBleAdvertising = adv) }
+            }
+        }
+        viewModelScope.launch {
+            bleQuickSetup.nearbyPeers.collect { peers ->
+                _uiState.update { it.copy(nearbyBlePeers = peers) }
             }
         }
 
@@ -306,6 +324,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                         qrBitmap = qrBitmap
                     )
                 }
+                bleQuickSetup.startSenderBeacon(payload)
                 observeServerProgress(server)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed starting HTTP server or generating QR", e)
@@ -330,6 +349,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                 if (progress.isRunning && senderTransferStartedAtMs == 0L) {
                     senderTransferStartedAtMs = SystemClock.elapsedRealtime()
                     senderHistoryLogged = false
+                    bleQuickSetup.stopSenderBeacon()
                 }
 
                 _uiState.update { state ->
@@ -390,8 +410,31 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                 resumableCheckpoint = null,
                 finalReport = null,
                 appInstallQueue = emptyList(),
+                isBleConnecting = false,
                 receiverFreeBytes = queryFreeStorageBytes()
             )
+        }
+        bleQuickSetup.startReceiverScan()
+    }
+
+    fun connectViaBlePeer(peer: NearbyBlePeer) {
+        if (_uiState.value.isBleConnecting || _uiState.value.isLoadingCatalog) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isBleConnecting = true, connectionError = null) }
+            bleQuickSetup.stopReceiverScan()
+            val payload = bleQuickSetup.fetchPayloadFromPeer(peer)
+            if (payload != null) {
+                _uiState.update { it.copy(isBleConnecting = false) }
+                connectToSender(payload)
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isBleConnecting = false,
+                        connectionError = "تعذّر الربط السريع — امسح الرمز"
+                    )
+                }
+                bleQuickSetup.startReceiverScan()
+            }
         }
     }
 
@@ -424,6 +467,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
 
+        bleQuickSetup.stopReceiverScan()
         _uiState.update {
             it.copy(
                 qrPayload = payload,
@@ -556,7 +600,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isLoadingCatalog = true, connectionError = null) }
 
-            val candidates = listOf(hostIp, fallbackIp, "192.168.43.1").distinct().filter { it.isNotBlank() }
+            val candidates = listOf(hostIp, fallbackIp, "192.168.49.1", "192.168.43.1").distinct().filter { it.isNotBlank() }
             var connectedClient: CloneTransferClient? = null
             var connectedIp = hostIp
 
@@ -924,6 +968,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         runCatching { usbBridge?.close() }
         usbBridge = null
 
+        runCatching { bleQuickSetup.stopAll() }
         runCatching { hotspotManager.stopHotspot() }
         runCatching { wifiConnector.disconnect() }
         runCatching { usbAoaManager.stopMonitoring() }
