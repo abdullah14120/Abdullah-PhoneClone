@@ -17,8 +17,6 @@ object PermissionHelper {
 
     fun requiredRuntimePermissions(forReceiver: Boolean): Array<String> {
         val list = mutableListOf(
-            Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION,
             Manifest.permission.READ_CONTACTS,
             Manifest.permission.WRITE_CONTACTS,
             Manifest.permission.READ_SMS,
@@ -26,21 +24,36 @@ object PermissionHelper {
             Manifest.permission.WRITE_CALL_LOG
         )
 
-        if (forReceiver) {
-            list.add(Manifest.permission.CAMERA)
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            list.add(Manifest.permission.ACCESS_FINE_LOCATION)
+            list.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        } else {
             list.add(Manifest.permission.NEARBY_WIFI_DEVICES)
             list.add(Manifest.permission.POST_NOTIFICATIONS)
             list.add(Manifest.permission.READ_MEDIA_IMAGES)
             list.add(Manifest.permission.READ_MEDIA_VIDEO)
             list.add(Manifest.permission.READ_MEDIA_AUDIO)
-        } else {
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            list.add(Manifest.permission.BLUETOOTH_SCAN)
+            list.add(Manifest.permission.BLUETOOTH_ADVERTISE)
+            list.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            list.add(Manifest.permission.ACCESS_MEDIA_LOCATION)
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             list.add(Manifest.permission.READ_EXTERNAL_STORAGE)
             if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
                 list.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             }
+        }
+
+        if (forReceiver) {
+            list.add(Manifest.permission.CAMERA)
         }
 
         return list.distinct().toTypedArray()
@@ -50,6 +63,13 @@ object PermissionHelper {
         return requiredRuntimePermissions(forReceiver).filter { perm ->
             ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
         }.toTypedArray()
+    }
+
+    /**
+     * على أندرويد 13+ لم نعد نحتاج تفعيل GPS للربط عبر Wi-Fi Direct وBLE (بفضل neverForLocation).
+     */
+    fun needsLocationBeforeWirelessStart(context: Context): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && !isLocationEnabled(context)
     }
 
     fun isLocationEnabled(context: Context): Boolean {
