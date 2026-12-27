@@ -9,18 +9,22 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,11 +35,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
@@ -60,6 +67,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -70,7 +78,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -78,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.abdullah.phoneclone.core.ble.NearbyBlePeer
 import com.abdullah.phoneclone.core.network.WifiConnectState
 import com.abdullah.phoneclone.core.server.CloneHttpServer
 import com.abdullah.phoneclone.ui.components.GlassCard
@@ -96,18 +106,22 @@ fun ReceiverScanScreen(
     hasCameraPermission: Boolean,
     wifiConnectState: WifiConnectState,
     isLoadingCatalog: Boolean,
+    isBleConnecting: Boolean,
+    nearbyBlePeers: List<NearbyBlePeer>,
     connectionError: String?,
     onRequestCameraPermission: () -> Unit,
     onQrScanned: (String) -> Boolean,
+    onSelectBlePeer: (NearbyBlePeer) -> Unit,
     onManualConnect: (ssid: String, password: String, ip: String, port: Int, token: String) -> Unit,
     onSwitchToUsb: () -> Unit,
     onBack: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     var torchEnabled by remember { mutableStateOf(false) }
     var showManualSheet by remember { mutableStateOf(false) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
 
-    val isBusy = wifiConnectState is WifiConnectState.Connecting || isLoadingCatalog
+    val isBusy = wifiConnectState is WifiConnectState.Connecting || isLoadingCatalog || isBleConnecting
 
     Box(
         modifier = Modifier
@@ -121,7 +135,11 @@ fun ReceiverScanScreen(
                     boundCamera = camera
                     camera.cameraControl.enableTorch(torchEnabled)
                 },
-                onQrDetected = onQrScanned
+                onQrDetected = { raw ->
+                    val ok = onQrScanned(raw)
+                    if (ok) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    ok
+                }
             )
             ScannerViewfinderOverlay()
         } else {
@@ -210,13 +228,13 @@ fun ReceiverScanScreen(
             }
         }
 
-        // الشريط السفلي البسيط
+        // الشريط السفلي: الأجهزة المكتشفة عبر BLE (نقرة واحدة بدون كاميرا!) + الخيارات
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 22.dp, vertical = 22.dp),
+                .padding(horizontal = 20.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (isBusy) {
@@ -236,13 +254,69 @@ fun ReceiverScanScreen(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            text = if (isLoadingCatalog) "جارٍ التحميل..." else "جارٍ الاتصال...",
+                            text = when {
+                                isLoadingCatalog -> "جارٍ التحميل..."
+                                isBleConnecting -> "جارٍ الربط..."
+                                else -> "جارٍ الاتصال..."
+                            },
                             style = MaterialTheme.typography.labelLarge,
                             color = Color.White
                         )
                     }
                 }
             } else {
+                // شرائح الأجهزة القريبة المكتشفة تلقائياً عبر BLE (تظهر فقط عند وجود جهاز قريب)
+                AnimatedVisibility(
+                    visible = nearbyBlePeers.isNotEmpty(),
+                    enter = fadeIn() + slideInVertically { it / 2 }
+                ) {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) {
+                        items(nearbyBlePeers, key = { it.address }) { peer ->
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color(0xEB111827),
+                                border = BorderStroke(1.2.dp, CloneColors.CyanBright.copy(alpha = 0.7f)),
+                                shadowElevation = 8.dp,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onSelectBlePeer(peer)
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(CloneColors.EmeraldSuccess)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.Bluetooth,
+                                        contentDescription = null,
+                                        tint = CloneColors.CyanBright,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = peer.deviceName,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (!connectionError.isNullOrBlank()) {
                     Surface(
                         modifier = Modifier.padding(bottom = 14.dp),
@@ -321,7 +395,7 @@ fun ReceiverScanScreen(
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var ssid by remember { mutableStateOf("") }
         var password by remember { mutableStateOf("") }
-        var hostIp by remember { mutableStateOf("192.168.43.1") }
+        var hostIp by remember { mutableStateOf("192.168.49.1") }
         var portText by remember { mutableStateOf(CloneHttpServer.DEFAULT_PORT.toString()) }
         var token by remember { mutableStateOf("") }
 
@@ -521,7 +595,7 @@ private fun ScannerViewfinderOverlay() {
     ) {
         val boxSize = size.minDimension * 0.68f
         val left = (size.width - boxSize) / 2f
-        val top = (size.height - boxSize) / 2.2f
+        val top = (size.height - boxSize) / 2.25f
         val rect = Rect(left, top, left + boxSize, top + boxSize)
 
         drawRect(color = Color.Black.copy(alpha = 0.56f))
