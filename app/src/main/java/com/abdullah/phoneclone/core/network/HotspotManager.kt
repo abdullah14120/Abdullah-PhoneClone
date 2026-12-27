@@ -17,7 +17,12 @@ import java.util.concurrent.atomic.AtomicInteger
 sealed interface HotspotState {
     data object Idle : HotspotState
     data object Starting : HotspotState
-    data class Running(val ssid: String, val password: String, val hostIp: String) : HotspotState
+    data class Running(
+        val ssid: String,
+        val password: String,
+        val hostIp: String,
+        val isWifiDirect: Boolean = true
+    ) : HotspotState
     data class Error(
         val reasonCode: Int,
         val message: String,
@@ -26,15 +31,16 @@ sealed interface HotspotState {
 }
 
 /**
- * يدير نقطة الاتصال المحلية (LocalOnlyHotspot) مباشرة داخل العملية الرئيسية
- * لتفادي تعارض إنهاء العملية (:lohs) وقيود MIUI/HyperOS على الخدمات الخلفية،
- * مع فحص تفعيل الموقع ومؤقّت أمان يمنع التعليق اللانهائي.
+ * مدير الشبكة اللاسلكية الذكي (مستوحى من استراتيجية Smart Switch: WIFI_DIRECT -> BRIDGE_AP):
+ * 1. يحاول أولاً إنشاء مجموعة Wi-Fi Direct Group Owner (لا تتطلب GPS على أندرويد 13+ وتتجنب تعليق MIUI).
+ * 2. في حال تعذّر Wi-Fi Direct، يتراجع تلقائياً في الخلفية إلى LocalOnlyHotspot دون أي تدخل من المستخدم.
  */
 class HotspotManager(private val context: Context) {
 
     private val appContext = context.applicationContext
     private val wifiManager = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
     private val locationManager = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+    private val wifiDirectHost = WifiDirectHostManager(appContext)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val _state = MutableStateFlow<HotspotState>(HotspotState.Idle)
@@ -56,32 +62,45 @@ class HotspotManager(private val context: Context) {
             return
         }
 
-        // فحص تفعيل خدمة الموقع (GPS) — شرط إلزامي في أندرويد وMIUI لإنشاء LocalOnlyHotspot
-        if (!isLocationEnabled()) {
+        // على أندرويد 12 وأقدم، كلاهما (Wi-Fi Direct وHotspot) يتطلبان تفعيل الموقع
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && !isLocationEnabled()) {
             _state.value = HotspotState.Error(
                 reasonCode = REASON_LOCATION_OFF,
-                message = "فعّل خدمة الموقع (GPS) أولاً",
+                message = "فعّل الموقع أولاً",
                 needsLocation = true
             )
             return
         }
 
         _state.value = HotspotState.Starting
-
-        val hadExistingReservation = reservation != null
         closeReservationInternal()
+        wifiDirectHost.stopGroup()
 
-        val startTask = Runnable {
-            if (requestGeneration.get() != gen) return@Runnable
-            requestLocalOnlyHotspot(manager, gen)
-        }
-        pendingStartRunnable = startTask
-
-        if (hadExistingReservation) {
-            // فترة تهدئة قصيرة فقط عند وجود حجز سابق فعلي
-            mainHandler.postDelayed(startTask, 1200L)
+        // المسار الأول والأفضل: Wi-Fi Direct Group Owner (سريع ولا يحتاج GPS على أندرويد 13+)
+        if (wifiDirectHost.isSupported() && manager.isWifiEnabled) {
+            Log.i(TAG, "Attempting primary wireless host: Wi-Fi Direct")
+            wifiDirectHost.startGroup(
+                onStarted = { result ->
+                    if (requestGeneration.get() != gen) {
+                        wifiDirectHost.stopGroup()
+                        return@startGroup
+                    }
+                    _state.value = HotspotState.Running(
+                        ssid = result.ssid,
+                        password = result.password,
+                        hostIp = result.hostIp,
+                        isWifiDirect = true
+                    )
+                },
+                onFailed = { p2pReason ->
+                    if (requestGeneration.get() != gen) return@startGroup
+                    Log.w(TAG, "Wi-Fi Direct failed ($p2pReason); falling back to LocalOnlyHotspot")
+                    startLocalOnlyHotspotFallback(manager, gen)
+                }
+            )
         } else {
-            mainHandler.post(startTask)
+            // إذا كان الواي فاي مطفأً أو الجهاز لا يدعم Wi-Fi Direct، نجرب LocalOnlyHotspot مباشرة
+            startLocalOnlyHotspotFallback(manager, gen)
         }
     }
 
@@ -89,20 +108,32 @@ class HotspotManager(private val context: Context) {
     fun stopHotspot() {
         requestGeneration.incrementAndGet()
         cancelPendingCallbacks()
+        wifiDirectHost.stopGroup()
         closeReservationInternal()
         _state.value = HotspotState.Idle
     }
 
     @SuppressLint("MissingPermission")
-    private fun requestLocalOnlyHotspot(manager: WifiManager, gen: Int) {
-        // مؤقّت أمان 12 ثانية لمنع التعليق الدائم على "جارٍ التجهيز..."
+    private fun startLocalOnlyHotspotFallback(manager: WifiManager, gen: Int) {
+        if (requestGeneration.get() != gen) return
+
+        // على أغلب أجهزة أندرويد/MIUI، يتطلب LocalOnlyHotspot تفعيل الموقع
+        if (!isLocationEnabled()) {
+            _state.value = HotspotState.Error(
+                reasonCode = REASON_LOCATION_OFF,
+                message = "فعّل الموقع أو شغّل الواي فاي",
+                needsLocation = true
+            )
+            return
+        }
+
         val watchdog = Runnable {
             if (requestGeneration.get() == gen && _state.value is HotspotState.Starting) {
                 Log.e(TAG, "LocalOnlyHotspot timed out")
                 closeReservationInternal()
                 _state.value = HotspotState.Error(
                     reasonCode = REASON_TIMEOUT,
-                    message = "انتهت مهلة التجهيز — أغلق نقطة الاتصال الشخصية وتأكد من تشغيل الواي فاي"
+                    message = "شغّل الواي فاي وأغلق نقطة الاتصال"
                 )
             }
         }
@@ -128,12 +159,16 @@ class HotspotManager(private val context: Context) {
                         )
                         return
                     }
-                    // مهلة قصيرة 250ms لضمان تعيين IP واجهة swlan/ap في النظام قبل قراءته
                     mainHandler.postDelayed({
                         if (requestGeneration.get() != gen) return@postDelayed
                         val ip = NetworkUtils.getHotspotHostIp()
-                        Log.i(TAG, "Hotspot started: ssid=$ssid ip=$ip")
-                        _state.value = HotspotState.Running(ssid, password, ip)
+                        Log.i(TAG, "LocalOnlyHotspot fallback READY: ssid=$ssid ip=$ip")
+                        _state.value = HotspotState.Running(
+                            ssid = ssid,
+                            password = password,
+                            hostIp = ip,
+                            isWifiDirect = false
+                        )
                     }, 250L)
                 }
 
@@ -142,11 +177,10 @@ class HotspotManager(private val context: Context) {
                     if (requestGeneration.get() != gen) return
                     cancelTimeoutOnly()
                     reservation = null
-                    Log.i(TAG, "Hotspot stopped by system")
                     if (_state.value is HotspotState.Starting) {
                         _state.value = HotspotState.Error(
                             reasonCode = REASON_STOPPED_EARLY,
-                            message = "توقفت الشبكة — أعد المحاولة"
+                            message = "توقفت الشبكة"
                         )
                     } else {
                         _state.value = HotspotState.Idle
@@ -158,34 +192,30 @@ class HotspotManager(private val context: Context) {
                     if (requestGeneration.get() != gen) return
                     cancelTimeoutOnly()
                     reservation = null
-                    Log.e(TAG, "Hotspot failed with reason=$reason")
                     val locationOff = !isLocationEnabled()
                     _state.value = HotspotState.Error(
                         reasonCode = if (locationOff) REASON_LOCATION_OFF else reason,
-                        message = if (locationOff) "فعّل خدمة الموقع (GPS) أولاً" else mapReasonToArabicMessage(reason),
+                        message = if (locationOff) "فعّل الموقع أولاً" else mapReasonToArabicMessage(reason),
                         needsLocation = locationOff
                     )
                 }
             }, mainHandler)
         } catch (se: SecurityException) {
             cancelTimeoutOnly()
-            Log.e(TAG, "SecurityException starting LocalOnlyHotspot", se)
             val locationOff = !isLocationEnabled()
             _state.value = HotspotState.Error(
                 reasonCode = if (locationOff) REASON_LOCATION_OFF else REASON_SECURITY_EXCEPTION,
-                message = if (locationOff) "فعّل خدمة الموقع (GPS) أولاً" else "يلزم منح إذن الموقع والأجهزة القريبة",
+                message = if (locationOff) "فعّل الموقع أولاً" else "يلزم منح الأذونات",
                 needsLocation = locationOff
             )
         } catch (ise: IllegalStateException) {
             cancelTimeoutOnly()
-            Log.e(TAG, "IllegalStateException starting LocalOnlyHotspot", ise)
             _state.value = HotspotState.Error(
                 reasonCode = 2,
-                message = "أغلق نقطة الاتصال الشخصية (Hotspot) الحالية أولاً"
+                message = "أغلق نقطة الاتصال الشخصية"
             )
         } catch (e: Exception) {
             cancelTimeoutOnly()
-            Log.e(TAG, "Unexpected error starting LocalOnlyHotspot", e)
             _state.value = HotspotState.Error(
                 reasonCode = REASON_UNKNOWN,
                 message = "تعذّر تفعيل الشبكة"
@@ -223,8 +253,7 @@ class HotspotManager(private val context: Context) {
     private fun closeReservationInternal() {
         try {
             reservation?.close()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error closing reservation", e)
+        } catch (_: Exception) {
         } finally {
             reservation = null
         }
@@ -242,16 +271,15 @@ class HotspotManager(private val context: Context) {
     }
 
     private fun mapReasonToArabicMessage(code: Int): String = when (code) {
-        WifiManager.LocalOnlyHotspotCallback.ERROR_NO_CHANNEL -> "فعّل الواي فاي وحاول مجدداً"
-        WifiManager.LocalOnlyHotspotCallback.ERROR_TETHERING_DISALLOWED -> "نقطة الاتصال غير مسموحة حالياً"
-        WifiManager.LocalOnlyHotspotCallback.ERROR_INCOMPATIBLE_MODE -> "أغلق نقطة الاتصال الشخصية الحالية أولاً"
-        WifiManager.LocalOnlyHotspotCallback.ERROR_GENERIC -> "تعذّر تفعيل الشبكة — تأكد من تشغيل الواي فاي والموقع"
-        else -> "تعذّر تفعيل الشبكة ($code)"
+        WifiManager.LocalOnlyHotspotCallback.ERROR_NO_CHANNEL -> "شغّل الواي فاي"
+        WifiManager.LocalOnlyHotspotCallback.ERROR_TETHERING_DISALLOWED -> "نقطة الاتصال غير مسموحة"
+        WifiManager.LocalOnlyHotspotCallback.ERROR_INCOMPATIBLE_MODE -> "أغلق نقطة الاتصال الشخصية"
+        else -> "تعذّر تفعيل الشبكة"
     }
 
     companion object {
         private const val TAG = "HotspotManager"
-        private const val START_TIMEOUT_MS = 12_000L
+        private const val START_TIMEOUT_MS = 10_000L
 
         const val REASON_NO_WIFI = -10
         const val REASON_EMPTY_CREDENTIALS = -11
