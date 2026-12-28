@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Usb
@@ -58,6 +59,7 @@ fun HomeScreen(
     connectionMode: ConnectionMode,
     onSelectConnectionMode: (ConnectionMode) -> Unit,
     onToggleTheme: () -> Unit,
+    onOpenExternalStorage: () -> Unit,
     onOpenHistory: () -> Unit,
     onRestoreDefaultSmsApp: () -> Unit,
     onSelectSender: () -> Unit,
@@ -128,6 +130,24 @@ fun HomeScreen(
                         VpnWarningChip()
                         Spacer(modifier = Modifier.width(8.dp))
                     }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, extended.cardBorder)
+                    ) {
+                        IconButton(
+                            onClick = onOpenExternalStorage,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SdStorage,
+                                contentDescription = null,
+                                tint = extended.cyanAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surface,

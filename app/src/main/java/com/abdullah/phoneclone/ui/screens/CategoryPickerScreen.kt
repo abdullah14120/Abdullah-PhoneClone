@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.FilterNone
 import androidx.compose.material.icons.rounded.PlayCircleOutline
@@ -90,6 +91,8 @@ fun CategoryPickerScreen(
     onToggleCategory: (DataCategory) -> Unit,
     onToggleApp: (String) -> Unit,
     onSetAllAppsSelected: (Boolean) -> Unit,
+    primaryActionLabel: String = "بدء النقل",
+    showSkipDuplicatesToggle: Boolean = true,
     onStartTransfer: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -137,7 +140,7 @@ fun CategoryPickerScreen(
                 }
 
                 // شارة تخطي المكرر الذكية
-                Surface(
+                if (showSkipDuplicatesToggle) Surface(
                     shape = RoundedCornerShape(50),
                     color = if (skipExistingDuplicates) {
                         CloneColors.CyanAccent.copy(alpha = 0.16f)
@@ -213,7 +216,7 @@ fun CategoryPickerScreen(
                     )
                     Spacer(modifier = Modifier.height(14.dp))
                     GradientPrimaryButton(
-                        text = "بدء النقل",
+                        text = primaryActionLabel,
                         enabled = selectedCategories.isNotEmpty() && hasEnoughSpace,
                         onClick = onStartTransfer,
                         modifier = Modifier.fillMaxWidth()
@@ -373,12 +376,21 @@ fun CategoryPickerScreen(
                                     .background(CloneColors.IndigoPrimary.copy(alpha = 0.12f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                AsyncImage(
-                                    model = iconUrl,
-                                    contentDescription = app.appName,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                                if (serverHostIp.isNotBlank()) {
+                                    AsyncImage(
+                                        model = iconUrl,
+                                        contentDescription = app.appName,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Apps,
+                                        contentDescription = app.appName,
+                                        tint = CloneColors.IndigoBright,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {

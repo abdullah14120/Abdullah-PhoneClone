@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
@@ -246,7 +247,11 @@ private fun HistoryRecordCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Icon(
-                        imageVector = if (record.isUsb) Icons.Rounded.Usb else Icons.Rounded.Wifi,
+                        imageVector = when (record.connectionMode) {
+                            "EXTERNAL" -> Icons.Rounded.SdStorage
+                            "USB" -> Icons.Rounded.Usb
+                            else -> Icons.Rounded.Wifi
+                        },
                         contentDescription = null,
                         tint = extended.subtleText,
                         modifier = Modifier.size(14.dp)
