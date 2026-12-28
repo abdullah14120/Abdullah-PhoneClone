@@ -115,7 +115,7 @@
             </intent-filter>
         </activity>
 
-        <!-- التقاط توصيل كابل USB-C بوضع AOA تلقائياً -->
+        <!-- التقاط توصيل كابل USB-C في وضع الملحق (AOA Accessory) تلقائياً -->
         <activity
             android:name=".core.usb.UsbAccessoryAttachedActivity"
             android:exported="true"
@@ -129,10 +129,39 @@
                 android:resource="@xml/accessory_device_filter" />
         </activity>
 
+        <!-- التقاط توصيل هاتف أندرويد آخر عبر كابل USB-C في وضع المضيف (USB Host) تلقائياً -->
+        <activity-alias
+            android:name=".core.usb.UsbDeviceAttachedAlias"
+            android:exported="true"
+            android:targetActivity=".core.usb.UsbAccessoryAttachedActivity">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/usb_device_filter" />
+        </activity-alias>
+
         <!-- مستقبل صريح لصلاحية USB متوافق مع Android 14/15/16 -->
         <receiver
             android:name=".core.usb.UsbPermissionReceiver"
             android:exported="false" />
+
+        <!-- رصد تركيب وفصل كرت الذاكرة SD وفلاشة USB OTG تلقائياً -->
+        <receiver
+            android:name=".core.storage.ExternalStorageReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.os.storage.action.VOLUME_STATE_CHANGED" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_MOUNTED" />
+                <action android:name="android.intent.action.MEDIA_UNMOUNTED" />
+                <action android:name="android.intent.action.MEDIA_EJECT" />
+                <action android:name="android.intent.action.MEDIA_BAD_REMOVAL" />
+                <data android:scheme="file" />
+            </intent-filter>
+        </receiver>
 
         <!-- خدمة نقطة الاتصال المحلية (متروكة للتوافق) -->
         <service
