@@ -13,6 +13,7 @@ import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -36,12 +37,13 @@ sealed interface UsbLinkState {
 
 /**
  * يدير اكتشاف كابل USB-C والمصافحة القياسية لـ Android Open Accessory (AOA)
- * على جميع أجهزة أندرويد دون أي صلاحيات نظامية أو Reflection.
+ * مع فلترة ذكية لهواتف أندرويد (مقتبسة من قائمة VID في Smart Switch) لتجنب
+ * التداخل مع الفلاشات والمحولات الصوتية، وحماية كاملة ضد استثناءات UsbManager.
  */
 class UsbAoaManager(private val context: Context) {
 
     private val appContext = context.applicationContext
-    private val usbManager = appContext.getSystemService(Context.USB_SERVICE) as UsbManager
+    private val usbManager = appContext.getSystemService(Context.USB_SERVICE) as? UsbManager
 
     private val _state = MutableStateFlow<UsbLinkState>(UsbLinkState.WaitingForCable)
     val state: StateFlow<UsbLinkState> = _state.asStateFlow()
@@ -52,6 +54,7 @@ class UsbAoaManager(private val context: Context) {
     private var activeTransport: UsbTransport? = null
     private var isReceiverRegistered = false
     private var requestedDeviceKey: String? = null
+    private var requestedAtElapsedMs: Long = 0L
 
     private val usbSystemReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
@@ -59,14 +62,14 @@ class UsbAoaManager(private val context: Context) {
                 UsbManager.ACTION_USB_DEVICE_ATTACHED,
                 UsbManager.ACTION_USB_ACCESSORY_ATTACHED -> {
                     Log.i(TAG, "USB attached broadcast: ${intent.action}")
-                    requestedDeviceKey = null
+                    resetPermissionRequestState()
                     scope?.launch { scanAndConnect() }
                 }
                 UsbManager.ACTION_USB_DEVICE_DETACHED,
                 UsbManager.ACTION_USB_ACCESSORY_DETACHED -> {
                     Log.i(TAG, "USB detached broadcast: ${intent.action}")
                     closeActiveTransport()
-                    requestedDeviceKey = null
+                    resetPermissionRequestState()
                     _state.value = UsbLinkState.WaitingForCable
                 }
             }
@@ -75,17 +78,22 @@ class UsbAoaManager(private val context: Context) {
 
     fun startMonitoring() {
         stopMonitoring()
+        if (usbManager == null) {
+            _state.value = UsbLinkState.Error("منفذ USB غير متاح على هذا الجهاز")
+            return
+        }
+
         val newScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope = newScope
         _state.value = UsbLinkState.WaitingForCable
 
         registerSystemReceiver()
 
-        // الاستماع لرد المستخدم على نافذة إذن USB
         permissionCollectorJob = newScope.launch {
             UsbPermissionBus.events.collect { event ->
+                resetPermissionRequestState()
                 if (!event.granted) {
-                    _state.value = UsbLinkState.Error("تم رفض إذن الوصول إلى كابل USB. أعد التوصيل ووافق على الإذن.")
+                    _state.value = UsbLinkState.Error("تم رفض إذن USB — أعد المحاولة ووافق على الإذن")
                     return@collect
                 }
                 event.accessory?.let { openAccessoryTransport(it) }
@@ -93,13 +101,12 @@ class UsbAoaManager(private val context: Context) {
             }
         }
 
-        // فحص دوري خفيف كل 1.5 ثانية لأن بعض الأجهزة لا ترسل بث ATTACHED بعد إعادة التعداد AOA
         pollingJob = newScope.launch {
             while (true) {
                 if (activeTransport?.isOpen != true) {
                     scanAndConnect()
                 }
-                delay(1500L)
+                delay(1200L)
             }
         }
     }
@@ -113,50 +120,115 @@ class UsbAoaManager(private val context: Context) {
         closeActiveTransport()
         scope?.cancel()
         scope = null
-        requestedDeviceKey = null
+        resetPermissionRequestState()
         _state.value = UsbLinkState.WaitingForCable
     }
 
     private fun scanAndConnect() {
+        val manager = usbManager ?: return
         if (activeTransport?.isOpen == true) return
 
-        // 1. أولاً: فحص هل هذا الهاتف يعمل كـ Accessory (ملحق)
-        val accessory = usbManager.accessoryList?.firstOrNull()
+        // 1. فحص وضع الملحق (Accessory) بأمان كما في AccessoryDeviceService
+        val accessory = runCatching { manager.accessoryList?.firstOrNull() }.getOrNull()
         if (accessory != null) {
-            if (usbManager.hasPermission(accessory)) {
+            if (runCatching { manager.hasPermission(accessory) }.getOrDefault(false)) {
                 openAccessoryTransport(accessory)
             } else {
                 val key = "acc:${accessory.manufacturer}:${accessory.model}"
-                if (requestedDeviceKey != key) {
-                    requestedDeviceKey = key
+                if (canRequestPermissionFor(key)) {
+                    markPermissionRequested(key)
                     _state.value = UsbLinkState.RequestingPermission
-                    usbManager.requestPermission(accessory, createExplicitPermissionIntent(1001))
+                    runCatching {
+                        manager.requestPermission(accessory, createExplicitPermissionIntent(1001))
+                    }
                 }
             }
             return
         }
 
-        // 2. ثانياً: فحص هل هذا الهاتف يعمل كـ Host (مضيف) وهناك هاتف آخر متصل به
-        val devices = usbManager.deviceList?.values.orEmpty()
-        if (devices.isEmpty()) {
+        // 2. فحص وضع المضيف (Host) واختيار أفضل هاتف أندرويد متصل (استبعاد الفلاشات/الماوس/الصوتيات)
+        val devices = runCatching { manager.deviceList?.values.orEmpty() }.getOrDefault(emptyList())
+        val targetDevice = selectBestAndroidSmartphone(devices)
+        if (targetDevice == null) {
             if (_state.value !is UsbLinkState.NegotiatingAoa) {
                 _state.value = UsbLinkState.WaitingForCable
             }
             return
         }
 
-        // تفضيل الجهاز الذي تحوّل فعلاً لوضع AOA، وإلا اختيار أول جهاز مناسب
-        val targetDevice = devices.firstOrNull { isAoaDevice(it) } ?: devices.first()
-        if (usbManager.hasPermission(targetDevice)) {
+        if (runCatching { manager.hasPermission(targetDevice) }.getOrDefault(false)) {
             handleAuthorizedHostDevice(targetDevice)
         } else {
             val key = "dev:${targetDevice.deviceName}:${targetDevice.vendorId}:${targetDevice.productId}"
-            if (requestedDeviceKey != key) {
-                requestedDeviceKey = key
+            if (canRequestPermissionFor(key)) {
+                markPermissionRequested(key)
                 _state.value = UsbLinkState.RequestingPermission
-                usbManager.requestPermission(targetDevice, createExplicitPermissionIntent(1002))
+                runCatching {
+                    manager.requestPermission(targetDevice, createExplicitPermissionIntent(1002))
+                }
             }
         }
+    }
+
+    /**
+     * يختار الجهاز الأنسب للربط عبر AOA حسب الأولوية:
+     * 1) هاتف تحوّل بالفعل إلى وضع Google AOA (0x18D1:0x2D00..0x2D05).
+     * 2) هاتف أندرويد معروف (VID ضمن قائمة الشركات المعتمدة) مع استبعاد أجهزة Apple وMass Storage/Audio/HID/Hub.
+     * 3) أي جهاز آخر يمتلك واجهة PTP/MTP أو Vendor-Specific (للمصنّعين غير المدرجين).
+     */
+    private fun selectBestAndroidSmartphone(devices: Collection<UsbDevice>): UsbDevice? {
+        if (devices.isEmpty()) return null
+
+        // أولوية 1: جهاز جاهز في وضع AOA
+        devices.firstOrNull { isAoaDevice(it) }?.let { return it }
+
+        // استبعاد الأجهزة الطرفية غير الهواتف (فلاشات، سماعات، لوحات مفاتيح، موزعات USB، وآيفون)
+        val phoneCandidates = devices.filter { dev ->
+            dev.vendorId != APPLE_VID && !isNonPhonePeripheral(dev)
+        }
+        if (phoneCandidates.isEmpty()) return null
+
+        // أولوية 2: هاتف من مصنّع أندرويد معروف
+        phoneCandidates.firstOrNull { it.vendorId in KNOWN_ANDROID_VIDS }?.let { return it }
+
+        // أولوية 3: أي جهاز بواجهة Vendor-Specific أو Still Image (MTP/PTP)
+        return phoneCandidates.firstOrNull { hasPhoneLikeInterface(it) }
+    }
+
+    private fun isNonPhonePeripheral(device: UsbDevice): Boolean {
+        if (device.deviceClass == UsbConstants.USB_CLASS_HUB ||
+            device.deviceClass == UsbConstants.USB_CLASS_MASS_STORAGE ||
+            device.deviceClass == UsbConstants.USB_CLASS_HID ||
+            device.deviceClass == UsbConstants.USB_CLASS_AUDIO ||
+            device.deviceClass == UsbConstants.USB_CLASS_PRINTER
+        ) {
+            return true
+        }
+        if (device.interfaceCount == 0) return false
+        var allPeripheral = true
+        for (i in 0 until device.interfaceCount) {
+            val cls = device.getInterface(i).interfaceClass
+            val isPeripheralClass = cls == UsbConstants.USB_CLASS_HUB ||
+                cls == UsbConstants.USB_CLASS_MASS_STORAGE ||
+                cls == UsbConstants.USB_CLASS_HID ||
+                cls == UsbConstants.USB_CLASS_AUDIO ||
+                cls == UsbConstants.USB_CLASS_PRINTER
+            if (!isPeripheralClass) {
+                allPeripheral = false
+                break
+            }
+        }
+        return allPeripheral
+    }
+
+    private fun hasPhoneLikeInterface(device: UsbDevice): Boolean {
+        for (i in 0 until device.interfaceCount) {
+            val cls = device.getInterface(i).interfaceClass
+            if (cls == UsbConstants.USB_CLASS_VENDOR_SPEC || cls == UsbConstants.USB_CLASS_STILL_IMAGE) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun handleAuthorizedHostDevice(device: UsbDevice) {
@@ -169,22 +241,17 @@ class UsbAoaManager(private val context: Context) {
             val switched = switchDeviceToAoaMode(device)
             if (switched) {
                 Log.i(TAG, "AOA start command sent; waiting for peer re-enumeration...")
-                requestedDeviceKey = null
+                resetPermissionRequestState()
             } else {
-                _state.value = UsbLinkState.Error(
-                    "لم يستجب الهاتف الآخر لبروتوكول AOA. تأكد من فتح شاشة الهاتف الآخر وتفعيل نقل الملفات أو استخدام كابل USB-C يدعم البيانات."
-                )
+                _state.value = UsbLinkState.Error("افتح شاشة الهاتف الآخر وتأكد من أن الكابل يدعم البيانات")
             }
         }
     }
 
-    /**
-     * يرسل تسلسل أوامر AOA القياسي (0x33 -> 0x34 -> 0x35) لتحويل الهاتف المتصل إلى وضع الملحق.
-     */
     private fun switchDeviceToAoaMode(device: UsbDevice): Boolean {
-        val conn = usbManager.openDevice(device) ?: return false
+        val manager = usbManager ?: return false
+        val conn = runCatching { manager.openDevice(device) }.getOrNull() ?: return false
         return try {
-            // 1. التحقق من دعم بروتوكول AOA (الأمر 0x33)
             val protoBuf = ByteArray(2)
             val protoRes = conn.controlTransfer(
                 UsbConstants.USB_DIR_IN or UsbConstants.USB_TYPE_VENDOR,
@@ -200,10 +267,9 @@ class UsbAoaManager(private val context: Context) {
             } else {
                 0
             }
-            Log.i(TAG, "AOA protocol version on peer: $protocolVersion (res=$protoRes)")
+            Log.i(TAG, "AOA protocol version on peer (${device.vendorId}:${device.productId}): $protocolVersion")
             if (protocolVersion < 1) return false
 
-            // 2. إرسال السلاسل التعريفية 0..5 (الأمر 0x34)
             val strings = listOf(
                 UsbProtocolConstants.AOA_MANUFACTURER,
                 UsbProtocolConstants.AOA_MODEL,
@@ -213,7 +279,7 @@ class UsbAoaManager(private val context: Context) {
                 UsbProtocolConstants.AOA_SERIAL
             )
             strings.forEachIndexed { index, value ->
-                val bytes = (value + " ").toByteArray(Charsets.UTF_8)
+                val bytes = (value + "\u0000").toByteArray(Charsets.UTF_8)
                 val res = conn.controlTransfer(
                     UsbConstants.USB_DIR_OUT or UsbConstants.USB_TYPE_VENDOR,
                     UsbProtocolConstants.AOA_REQ_SEND_STRING,
@@ -229,7 +295,6 @@ class UsbAoaManager(private val context: Context) {
                 }
             }
 
-            // 3. تشغيل وضع الملحق (الأمر 0x35)
             val startRes = conn.controlTransfer(
                 UsbConstants.USB_DIR_OUT or UsbConstants.USB_TYPE_VENDOR,
                 UsbProtocolConstants.AOA_REQ_START,
@@ -250,19 +315,20 @@ class UsbAoaManager(private val context: Context) {
     }
 
     private fun openHostTransport(device: UsbDevice) {
+        val manager = usbManager ?: return
         val (iface, epIn, epOut) = findBulkEndpoints(device) ?: run {
-            _state.value = UsbLinkState.Error("لم يتم العثور على قنوات Bulk IN/OUT في جهاز USB")
+            _state.value = UsbLinkState.Error("تعذّر العثور على قنوات USB Bulk")
             return
         }
 
-        val conn: UsbDeviceConnection = usbManager.openDevice(device) ?: run {
+        val conn: UsbDeviceConnection = runCatching { manager.openDevice(device) }.getOrNull() ?: run {
             _state.value = UsbLinkState.Error("تعذّر فتح اتصال USB Host")
             return
         }
 
         if (!conn.claimInterface(iface, true)) {
-            conn.close()
-            _state.value = UsbLinkState.Error("تعذّر حجز واجهة USB (قد يستخدمها تطبيق آخر)")
+            runCatching { conn.close() }
+            _state.value = UsbLinkState.Error("منفذ USB قيد الاستخدام — أعد توصيل الكابل")
             return
         }
 
@@ -273,13 +339,9 @@ class UsbAoaManager(private val context: Context) {
     }
 
     private fun openAccessoryTransport(accessory: UsbAccessory) {
+        val manager = usbManager ?: return
         if (activeTransport?.isOpen == true) return
-        val pfd = try {
-            usbManager.openAccessory(accessory)
-        } catch (e: Exception) {
-            Log.e(TAG, "openAccessory exception", e)
-            null
-        }
+        val pfd = runCatching { manager.openAccessory(accessory) }.getOrNull()
         if (pfd == null) {
             _state.value = UsbLinkState.Error("تعذّر فتح قناة USB Accessory")
             return
@@ -314,6 +376,21 @@ class UsbAoaManager(private val context: Context) {
             device.productId in UsbProtocolConstants.AOA_PIDS
     }
 
+    private fun canRequestPermissionFor(key: String): Boolean {
+        if (requestedDeviceKey != key) return true
+        return SystemClock.elapsedRealtime() - requestedAtElapsedMs >= PERMISSION_RETRY_COOLDOWN_MS
+    }
+
+    private fun markPermissionRequested(key: String) {
+        requestedDeviceKey = key
+        requestedAtElapsedMs = SystemClock.elapsedRealtime()
+    }
+
+    private fun resetPermissionRequestState() {
+        requestedDeviceKey = null
+        requestedAtElapsedMs = 0L
+    }
+
     private fun createExplicitPermissionIntent(requestCode: Int): PendingIntent {
         val intent = Intent(appContext, UsbPermissionReceiver::class.java)
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -332,13 +409,15 @@ class UsbAoaManager(private val context: Context) {
             addAction(UsbManager.ACTION_USB_ACCESSORY_ATTACHED)
             addAction(UsbManager.ACTION_USB_ACCESSORY_DETACHED)
         }
-        ContextCompat.registerReceiver(
-            appContext,
-            usbSystemReceiver,
-            filter,
-            ContextCompat.RECEIVER_EXPORTED
-        )
-        isReceiverRegistered = true
+        runCatching {
+            ContextCompat.registerReceiver(
+                appContext,
+                usbSystemReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            isReceiverRegistered = true
+        }
     }
 
     private fun unregisterSystemReceiver() {
@@ -354,5 +433,34 @@ class UsbAoaManager(private val context: Context) {
 
     companion object {
         private const val TAG = "UsbAoaManager"
+        private const val APPLE_VID = 0x05AC // 1452
+        private const val PERMISSION_RETRY_COOLDOWN_MS = 6_000L
+
+        // قائمة معرّفات مصنّعي هواتف أندرويد المعتمدة (مقتبسة من device_filter.xml)
+        private val KNOWN_ANDROID_VIDS = setOf(
+            0x04E8, // Samsung (1256)
+            0x2717, // Xiaomi / Redmi / POCO (10007)
+            0x18D1, // Google (6353)
+            0x22D9, // OPPO / Realme (8921)
+            0x2D95, // Vivo (11669)
+            0x9BB5, // Vivo (39861)
+            0x12D1, // Huawei (4817)
+            0x339B, // Honor (13211)
+            0x2A70, // OnePlus (10864)
+            0x22B8, // Motorola (8888)
+            0x0E8D, // MediaTek / Tecno / Infinix (3725)
+            0x05C6, // Qualcomm (1478)
+            0x1782, // Spreadtrum / Unisoc (6018)
+            0x0FCE, // Sony (4046)
+            0x1004, // LG (4100)
+            0x17EF, // Lenovo (6127)
+            0x2B4C, // Lenovo ZUK (11084)
+            0x0B05, // ASUS (2821)
+            0x19D2, // ZTE (6610)
+            0x2A45, // Meizu (10821)
+            0x0BB4, // HTC (2996)
+            0x0489, // Foxconn / Nokia (1161)
+            0x1BBB  // TCL / Alcatel (7099)
+        )
     }
 }
