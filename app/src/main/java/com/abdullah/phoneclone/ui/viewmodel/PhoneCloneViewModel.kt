@@ -15,6 +15,7 @@ import com.abdullah.phoneclone.core.data.DefaultSmsRoleHelper
 import com.abdullah.phoneclone.core.data.LocalDataSourceProvider
 import com.abdullah.phoneclone.core.engine.CloneFinalReport
 import com.abdullah.phoneclone.core.engine.CloneOrchestrator
+import com.abdullah.phoneclone.core.installer.AppInstaller
 import com.abdullah.phoneclone.core.installer.InstallOutcome
 import com.abdullah.phoneclone.core.network.HotspotManager
 import com.abdullah.phoneclone.core.network.HotspotState
@@ -38,7 +39,14 @@ import com.abdullah.phoneclone.core.usb.UsbAoaManager
 import com.abdullah.phoneclone.core.usb.UsbBridgeState
 import com.abdullah.phoneclone.core.usb.UsbLinkState
 import com.abdullah.phoneclone.core.usb.UsbTcpBridge
+import com.abdullah.phoneclone.core.storage.ExternalBackupEngine
+import com.abdullah.phoneclone.core.storage.ExternalBackupInfo
+import com.abdullah.phoneclone.core.storage.ExternalOperationMode
+import com.abdullah.phoneclone.core.storage.ExternalStorageBus
+import com.abdullah.phoneclone.core.storage.ExternalStorageManager
+import com.abdullah.phoneclone.core.storage.ExternalVolumeInfo
 import com.abdullah.phoneclone.core.usb.UsbTransport
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -56,6 +64,7 @@ enum class ConnectionMode { WIFI, USB }
 enum class ScreenRoute {
     HOME,
     HISTORY,
+    EXTERNAL_STORAGE,
     SENDER_WAIT,
     RECEIVER_SCAN,
     USB_CONNECT,
@@ -123,6 +132,14 @@ data class PhoneCloneUiState(
     val skipExistingDuplicates: Boolean = true,
     val historyRecords: List<TransferHistoryRecord> = emptyList(),
 
+    // External Storage (SD Card / USB OTG)
+    val externalVolumes: List<ExternalVolumeInfo> = emptyList(),
+    val selectedExternalVolume: ExternalVolumeInfo? = null,
+    val externalBackups: List<ExternalBackupInfo> = emptyList(),
+    val isScanningExternalStorage: Boolean = false,
+    val externalOperationMode: ExternalOperationMode = ExternalOperationMode.NONE,
+    val activeExternalRestoreBackup: ExternalBackupInfo? = null,
+
     // Default SMS Role (persisted in DataStore)
     val previousDefaultSmsPackage: String? = null,
     val shouldPromptRestoreSmsApp: Boolean = false,
@@ -146,6 +163,10 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
     private val bleQuickSetup = BleQuickSetupManager(appContext)
     private val checkpointStore = TransferCheckpointStore(appContext)
     private val preferences = AppPreferences(appContext)
+    private val externalStorageManager = ExternalStorageManager(appContext)
+    private val externalBackupEngine = ExternalBackupEngine(appContext)
+    private val standaloneAppInstaller = AppInstaller(appContext)
+    private val externalCancelFlag = AtomicBoolean(false)
 
     private var httpServer: CloneHttpServer? = null
     private var transferClient: CloneTransferClient? = null
@@ -210,6 +231,16 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
+        // الاستماع لتركيب أو إزالة بطاقة SD / فلاشة OTG أثناء فتح شاشة التخزين الخارجي
+        viewModelScope.launch {
+            ExternalStorageBus.changes.collect {
+                if (_uiState.value.currentScreen == ScreenRoute.EXTERNAL_STORAGE) {
+                    delay(500L)
+                    refreshExternalStorage()
+                }
+            }
+        }
+
         // تنظيف العناصر المنتهية الصلاحية في الخلفية
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { checkpointStore.pruneExpired() }
@@ -235,6 +266,132 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
 
     fun openHistory() {
         _uiState.update { it.copy(currentScreen = ScreenRoute.HISTORY) }
+    }
+
+    // ==================== External Storage (SD Card / USB OTG) ====================
+
+    fun openExternalStorage() {
+        cleanupSession()
+        _uiState.update {
+            it.copy(
+                currentScreen = ScreenRoute.EXTERNAL_STORAGE,
+                role = AppRole.NONE,
+                externalOperationMode = ExternalOperationMode.NONE,
+                activeExternalRestoreBackup = null,
+                remoteSummary = null,
+                remoteApps = emptyList(),
+                finalReport = null,
+                appInstallQueue = emptyList(),
+                transferProgress = TransferProgressState()
+            )
+        }
+        externalStorageManager.registerVolumeMonitor {
+            if (_uiState.value.currentScreen == ScreenRoute.EXTERNAL_STORAGE) {
+                viewModelScope.launch {
+                    delay(500L)
+                    refreshExternalStorage()
+                }
+            }
+        }
+        refreshExternalStorage()
+    }
+
+    fun refreshExternalStorage() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isScanningExternalStorage = true) }
+            val volumes = externalStorageManager.listRemovableVolumes()
+            val prevSelectedId = _uiState.value.selectedExternalVolume?.id
+            val selected = volumes.firstOrNull { it.id == prevSelectedId } ?: volumes.firstOrNull()
+            val backups = selected?.let { externalStorageManager.scanBackups(it) }.orEmpty()
+            _uiState.update {
+                it.copy(
+                    externalVolumes = volumes,
+                    selectedExternalVolume = selected,
+                    externalBackups = backups,
+                    isScanningExternalStorage = false
+                )
+            }
+        }
+    }
+
+    fun selectExternalVolume(volume: ExternalVolumeInfo) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update {
+                it.copy(
+                    selectedExternalVolume = volume,
+                    isScanningExternalStorage = true
+                )
+            }
+            val backups = externalStorageManager.scanBackups(volume)
+            _uiState.update {
+                it.copy(
+                    externalBackups = backups,
+                    isScanningExternalStorage = false
+                )
+            }
+        }
+    }
+
+    fun prepareExternalBackupPicker() {
+        val volume = _uiState.value.selectedExternalVolume ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isScanningExternalStorage = true) }
+            val localSource = LocalDataSourceProvider(appContext)
+            val summary = localSource.getDeviceSummary()
+            val apps = localSource.getAppCatalog()
+            val nonEmpty = summary.categories.filter { it.itemCount > 0 }.map { it.category }.toSet()
+
+            _uiState.update {
+                it.copy(
+                    isScanningExternalStorage = false,
+                    role = AppRole.SENDER,
+                    externalOperationMode = ExternalOperationMode.BACKUP,
+                    activeExternalRestoreBackup = null,
+                    activeConnectionHostIp = "",
+                    activeConnectionToken = "",
+                    remoteSummary = summary,
+                    remoteApps = apps,
+                    resumableCheckpoint = null,
+                    selectedCategories = nonEmpty,
+                    selectedAppPackages = apps.map { app -> app.packageName }.toSet(),
+                    receiverFreeBytes = volume.freeBytes,
+                    currentScreen = ScreenRoute.RECEIVER_PICKER
+                )
+            }
+        }
+    }
+
+    fun prepareExternalRestorePicker(backup: ExternalBackupInfo) {
+        val summary = backup.manifest.toDeviceSummary(
+            volumeTotalBytes = backup.volume.totalBytes,
+            volumeFreeBytes = backup.volume.freeBytes
+        )
+        val apps = backup.manifest.apps
+        val nonEmpty = summary.categories.filter { it.itemCount > 0 }.map { it.category }.toSet()
+
+        _uiState.update {
+            it.copy(
+                role = AppRole.RECEIVER,
+                externalOperationMode = ExternalOperationMode.RESTORE,
+                activeExternalRestoreBackup = backup,
+                activeConnectionHostIp = "",
+                activeConnectionToken = "",
+                remoteSummary = summary,
+                remoteApps = apps,
+                resumableCheckpoint = null,
+                selectedCategories = nonEmpty,
+                selectedAppPackages = apps.map { app -> app.packageName }.toSet(),
+                receiverFreeBytes = queryFreeStorageBytes(),
+                currentScreen = ScreenRoute.RECEIVER_PICKER
+            )
+        }
+    }
+
+    fun deleteExternalBackup(backup: ExternalBackupInfo) {
+        viewModelScope.launch(Dispatchers.IO) {
+            externalStorageManager.deleteBackup(backup)
+            refreshExternalStorage()
+        }
     }
 
     fun deleteHistoryRecord(sessionId: String) {
@@ -313,7 +470,10 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                     password = hsState.password,
                     port = boundPort,
                     hostIp = hsState.hostIp,
-                    token = token
+                    token = token,
+                    frequency = hsState.frequency,
+                    lanIp = hsState.lanIp,
+                    isWifiDirect = hsState.isWifiDirect
                 )
                 val qrBitmap = QrCodeGenerator.generate(payload.encode(), sizePx = 760)
                     ?: error("QR generation failed")
@@ -451,13 +611,15 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         port: Int,
         token: String
     ) {
+        val cleanSsid = ssid.trim()
         val payload = QrPayload(
-            ssid = ssid.trim(),
+            ssid = cleanSsid,
             password = password.trim(),
             port = port,
-            hostIp = hostIp.trim().ifEmpty { "192.168.43.1" },
+            hostIp = hostIp.trim().ifEmpty { if (cleanSsid.startsWith("DIRECT-")) "192.168.49.1" else "192.168.43.1" },
             token = token.trim(),
-            deviceName = ssid.trim()
+            deviceName = cleanSsid,
+            isWifiDirect = cleanSsid.startsWith("DIRECT-")
         )
         connectToSender(payload)
     }
@@ -504,7 +666,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        wifiConnector.connect(payload.ssid, payload.password)
+        wifiConnector.connect(payload)
     }
 
     // ==================== USB-C Flow ====================
@@ -577,7 +739,8 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                             fallbackIp = "127.0.0.1",
                             port = bState.localProxyPort,
                             token = bState.token,
-                            peerName = bState.peerDeviceName
+                            peerName = bState.peerDeviceName,
+                            isUsb = true
                         )
                     }
                 }
@@ -593,19 +756,32 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         fallbackIp: String,
         port: Int,
         token: String,
-        peerName: String
+        peerName: String,
+        isUsb: Boolean = false
     ) {
         if (_uiState.value.isLoadingCatalog || _uiState.value.remoteSummary != null) return
 
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(isLoadingCatalog = true, connectionError = null) }
 
-            val candidates = listOf(hostIp, fallbackIp, "192.168.49.1", "192.168.43.1").distinct().filter { it.isNotBlank() }
             var connectedClient: CloneTransferClient? = null
             var connectedIp = hostIp
 
-            outer@ for (attempt in 0 until 5) {
-                if (attempt > 0) delay(850L)
+            // مهلة أولية قصيرة لتثبيت التوجيه بعد bindProcessToNetwork أو فتح بروكسي USB
+            delay(if (isUsb) 250L else 450L)
+
+            outer@ for (attempt in 0 until 6) {
+                if (attempt > 0) delay(if (isUsb) 450L else 750L)
+
+                val candidates = if (isUsb) {
+                    listOf("127.0.0.1")
+                } else {
+                    val liveGateway = (wifiConnector.state.value as? WifiConnectState.Connected)?.serverIp
+                    listOfNotNull(liveGateway, fallbackIp, hostIp, "192.168.49.1", "192.168.43.1")
+                        .distinct()
+                        .filter { it.isNotBlank() }
+                }
+
                 for (ip in candidates) {
                     val candidate = CloneTransferClient(appContext, ip, port, token)
                     val ok = candidate.connectAndAuthenticate(peerName)
@@ -744,8 +920,12 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
     // ==================== Transfer Execution & Retry ====================
 
     fun startCloningExecution(useSavedCheckpoint: Boolean = false) {
-        val currentOrchestrator = orchestrator ?: return
         val state = _uiState.value
+        if (state.externalOperationMode != ExternalOperationMode.NONE) {
+            executeExternalStorageTransfer()
+            return
+        }
+        val currentOrchestrator = orchestrator ?: return
         val checkpoint = if (useSavedCheckpoint) state.resumableCheckpoint else null
 
         val chosenCategories = checkpoint?.selectedCategories?.ifEmpty { state.selectedCategories }
@@ -806,6 +986,78 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private fun executeExternalStorageTransfer() {
+        val state = _uiState.value
+        val chosenCategories = state.selectedCategories
+        if (chosenCategories.isEmpty()) return
+
+        val chosenApps = if (DataCategory.APPS in chosenCategories) {
+            state.remoteApps.filter { it.packageName in state.selectedAppPackages }
+        } else {
+            emptyList()
+        }
+
+        val isRestore = state.externalOperationMode == ExternalOperationMode.RESTORE
+        val usedSmsRole = isRestore && DataCategory.SMS in chosenCategories &&
+            DefaultSmsRoleHelper.isDefaultSmsApp(appContext)
+        if (usedSmsRole) {
+            viewModelScope.launch { preferences.setPendingRestoreSmsApp(true) }
+        }
+
+        externalCancelFlag.set(false)
+        _uiState.update {
+            it.copy(
+                currentScreen = ScreenRoute.TRANSFER_PROGRESS,
+                shouldPromptRestoreSmsApp = usedSmsRole,
+                transferProgress = TransferProgressState(isRunning = true)
+            )
+        }
+
+        activeTransferJob?.cancel()
+        activeTransferJob = viewModelScope.launch {
+            try {
+                val report = if (isRestore) {
+                    val backup = state.activeExternalRestoreBackup ?: return@launch
+                    externalBackupEngine.restoreFromBackup(
+                        backup = backup,
+                        selectedCategories = chosenCategories,
+                        selectedApps = chosenApps,
+                        skipExistingDuplicates = state.skipExistingDuplicates,
+                        isCancelled = { externalCancelFlag.get() },
+                        onProgress = { progress ->
+                            _uiState.update { it.copy(transferProgress = progress) }
+                        }
+                    )
+                } else {
+                    val volume = state.selectedExternalVolume ?: return@launch
+                    externalBackupEngine.backupToVolume(
+                        volume = volume,
+                        selectedCategories = chosenCategories,
+                        selectedApps = chosenApps,
+                        isCancelled = { externalCancelFlag.get() },
+                        onProgress = { progress ->
+                            _uiState.update { it.copy(transferProgress = progress) }
+                        }
+                    )
+                }
+
+                if (!externalCancelFlag.get()) {
+                    applyCompletedReport(report)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "External storage operation failed", e)
+                _uiState.update {
+                    it.copy(
+                        transferProgress = it.transferProgress.copy(
+                            isRunning = false,
+                            errorMessage = e.localizedMessage ?: "تعذّر إتمام العملية"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     fun retryFailedItemsOnly() {
         val currentOrchestrator = orchestrator ?: return
         val prevReport = _uiState.value.finalReport ?: return
@@ -859,6 +1111,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
 
     fun cancelOngoingTransfer() {
         viewModelScope.launch {
+            externalCancelFlag.set(true)
             activeTransferJob?.cancel()
             when (_uiState.value.role) {
                 AppRole.SENDER -> httpServer?.broadcastCancel()
@@ -872,13 +1125,12 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
     // ==================== App Installation ====================
 
     fun installSingleApp(packageName: String, onConfirmIntent: (Intent) -> Unit) {
-        val currentOrchestrator = orchestrator ?: return
         val bundle = _uiState.value.finalReport?.pendingInstallApps
             ?.firstOrNull { it.item.packageName == packageName } ?: return
 
         viewModelScope.launch {
             updateAppStatus(packageName, AppInstallStatus.INSTALLING, null)
-            val outcome = currentOrchestrator.installDownloadedApp(bundle, onConfirmIntent)
+            val outcome = installBundleInternal(bundle, onConfirmIntent)
             when (outcome) {
                 is InstallOutcome.Installed -> updateAppStatus(packageName, AppInstallStatus.INSTALLED, null)
                 is InstallOutcome.Failed -> updateAppStatus(packageName, AppInstallStatus.FAILED, outcome.reason)
@@ -887,7 +1139,6 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun installAllPendingAppsSequentially(onConfirmIntent: (Intent) -> Unit) {
-        val currentOrchestrator = orchestrator ?: return
         val bundles = _uiState.value.finalReport?.pendingInstallApps.orEmpty()
         if (bundles.isEmpty() || _uiState.value.isBatchInstalling) return
 
@@ -901,7 +1152,7 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                     if (currentStatus == AppInstallStatus.INSTALLED) continue
 
                     updateAppStatus(pkg, AppInstallStatus.INSTALLING, null)
-                    val outcome = currentOrchestrator.installDownloadedApp(bundle, onConfirmIntent)
+                    val outcome = installBundleInternal(bundle, onConfirmIntent)
                     when (outcome) {
                         is InstallOutcome.Installed -> updateAppStatus(pkg, AppInstallStatus.INSTALLED, null)
                         is InstallOutcome.Failed -> updateAppStatus(pkg, AppInstallStatus.FAILED, outcome.reason)
@@ -912,6 +1163,25 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
                 _uiState.update { it.copy(isBatchInstalling = false) }
             }
         }
+    }
+
+    private suspend fun installBundleInternal(
+        bundle: com.abdullah.phoneclone.core.server.DownloadedApkResult,
+        onConfirmIntent: (Intent) -> Unit
+    ): InstallOutcome {
+        val currentOrchestrator = orchestrator
+        if (currentOrchestrator != null) {
+            return currentOrchestrator.installDownloadedApp(bundle, onConfirmIntent)
+        }
+        val outcome = standaloneAppInstaller.installApp(
+            apkOrSplitZip = bundle.fileOrDir,
+            isSplitZip = bundle.isSplitZip,
+            onUserConfirmationRequired = onConfirmIntent
+        )
+        if (outcome is InstallOutcome.Installed) {
+            runCatching { bundle.fileOrDir.delete() }
+        }
+        return outcome
     }
 
     private fun updateAppStatus(pkg: String, status: AppInstallStatus, reason: String?) {
@@ -971,6 +1241,8 @@ class PhoneCloneViewModel(application: Application) : AndroidViewModel(applicati
         runCatching { bleQuickSetup.stopAll() }
         runCatching { hotspotManager.stopHotspot() }
         runCatching { wifiConnector.disconnect() }
+        externalCancelFlag.set(true)
+        runCatching { externalStorageManager.unregisterVolumeMonitor() }
         runCatching { usbAoaManager.stopMonitoring() }
         runCatching { TransferForegroundService.stop(appContext) }
     }
