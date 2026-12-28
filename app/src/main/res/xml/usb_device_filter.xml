@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Google Android Open Accessory (AOA 1.0 / 2.0) — VID 0x18D1 -->
+    <usb-device vendor-id="6353" product-id="11520" />
+    <usb-device vendor-id="6353" product-id="11521" />
+    <usb-device vendor-id="6353" product-id="11524" />
+    <usb-device vendor-id="6353" product-id="11525" />
+    <usb-device vendor-id="6353" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="6353" class="6" subclass="1" protocol="1" />
+    <usb-device vendor-id="6353" class="255" subclass="66" protocol="1" />
+
+    <!-- Samsung — VID 0x04E8 (MTP / PTP / MIDI / Composite PIDs) -->
+    <usb-device vendor-id="1256" product-id="26720" />
+    <usb-device vendor-id="1256" product-id="26725" />
+    <usb-device vendor-id="1256" product-id="26726" />
+    <usb-device vendor-id="1256" product-id="26716" />
+    <usb-device vendor-id="1256" product-id="26715" />
+    <usb-device vendor-id="1256" product-id="26718" />
+    <usb-device vendor-id="1256" product-id="26732" />
+    <usb-device vendor-id="1256" product-id="26736" />
+    <usb-device vendor-id="1256" class="6" subclass="1" protocol="1" />
+    <usb-device vendor-id="1256" class="255" subclass="255" protocol="0" />
+
+    <!-- Xiaomi / Redmi / POCO — VID 0x2717 -->
+    <usb-device vendor-id="10007" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="10007" class="6" subclass="1" protocol="1" />
+
+    <!-- OPPO / Realme — VID 0x22D9 -->
+    <usb-device vendor-id="8921" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="8921" class="6" subclass="1" protocol="1" />
+
+    <!-- Vivo / iQOO — VID 0x2D95 & 0x9BB5 -->
+    <usb-device vendor-id="11669" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="11669" class="6" subclass="1" protocol="1" />
+    <usb-device vendor-id="39861" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="39861" class="6" subclass="1" protocol="1" />
+
+    <!-- Huawei — VID 0x12D1 -->
+    <usb-device vendor-id="4817" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="4817" class="6" subclass="1" protocol="1" />
+
+    <!-- Honor — VID 0x339B -->
+    <usb-device vendor-id="13211" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="13211" class="6" subclass="1" protocol="1" />
+
+    <!-- OnePlus — VID 0x2A70 -->
+    <usb-device vendor-id="10864" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="10864" class="6" subclass="1" protocol="1" />
+
+    <!-- Motorola — VID 0x22B8 -->
+    <usb-device vendor-id="8888" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="8888" class="6" subclass="1" protocol="1" />
+
+    <!-- MediaTek (Tecno / Infinix / Itel / Redmi MTK / Vivo MTK) — VID 0x0E8D -->
+    <usb-device vendor-id="3725" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="3725" class="6" subclass="1" protocol="1" />
+
+    <!-- Qualcomm Reference Phones — VID 0x05C6 -->
+    <usb-device vendor-id="1478" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="1478" class="6" subclass="1" protocol="1" />
+
+    <!-- Spreadtrum / Unisoc — VID 0x1782 -->
+    <usb-device vendor-id="6018" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="6018" class="6" subclass="1" protocol="1" />
+
+    <!-- Sony — VID 0x0FCE -->
+    <usb-device vendor-id="4046" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="4046" class="6" subclass="1" protocol="1" />
+
+    <!-- LG — VID 0x1004 -->
+    <usb-device vendor-id="4100" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="4100" class="6" subclass="1" protocol="1" />
+
+    <!-- Lenovo — VID 0x17EF & 0x2B4C -->
+    <usb-device vendor-id="6127" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="6127" class="6" subclass="1" protocol="1" />
+    <usb-device vendor-id="11084" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="11084" class="6" subclass="1" protocol="1" />
+
+    <!-- ASUS — VID 0x0B05 -->
+    <usb-device vendor-id="2821" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="2821" class="6" subclass="1" protocol="1" />
+
+    <!-- ZTE — VID 0x19D2 -->
+    <usb-device vendor-id="6610" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="6610" class="6" subclass="1" protocol="1" />
+
+    <!-- Meizu — VID 0x2A45 -->
+    <usb-device vendor-id="10821" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="10821" class="6" subclass="1" protocol="1" />
+
+    <!-- HTC — VID 0x0BB4 -->
+    <usb-device vendor-id="2996" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="2996" class="6" subclass="1" protocol="1" />
+
+    <!-- Nokia / HMD / Foxconn — VID 0x0489 -->
+    <usb-device vendor-id="1161" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="1161" class="6" subclass="1" protocol="1" />
+
+    <!-- Alcatel / TCL — VID 0x1BBB -->
+    <usb-device vendor-id="7099" class="255" subclass="255" protocol="0" />
+    <usb-device vendor-id="7099" class="6" subclass="1" protocol="1" />
+</resources>
