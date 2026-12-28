@@ -61,6 +61,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -493,6 +495,15 @@ private fun CameraQrScannerView(
     val lifecycleOwner = LocalLifecycleOwner.current
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val scanLocked = remember { AtomicBoolean(false) }
+    val scanningActiveRef = rememberUpdatedState(isScanningActive)
+    val onQrDetectedRef = rememberUpdatedState(onQrDetected)
+
+    // إعادة فتح المسح تلقائياً بمجرد انتهاء محاولة الاتصال الفاشلة
+    LaunchedEffect(isScanningActive) {
+        if (isScanningActive) {
+            scanLocked.set(false)
+        }
+    }
 
     val scanner = remember {
         val options = BarcodeScannerOptions.Builder()
@@ -526,7 +537,7 @@ private fun CameraQrScannerView(
                         .build()
 
                     imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
-                        if (!isScanningActive || scanLocked.get()) {
+                        if (!scanningActiveRef.value || scanLocked.get()) {
                             imageProxy.close()
                             return@setAnalyzer
                         }
@@ -541,7 +552,7 @@ private fun CameraQrScannerView(
                                     for (barcode in barcodes) {
                                         val raw = barcode.rawValue ?: continue
                                         if (scanLocked.compareAndSet(false, true)) {
-                                            val accepted = onQrDetected(raw)
+                                            val accepted = onQrDetectedRef.value(raw)
                                             if (!accepted) {
                                                 scanLocked.set(false)
                                             }
