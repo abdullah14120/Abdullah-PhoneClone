@@ -21,7 +21,9 @@ sealed interface HotspotState {
         val ssid: String,
         val password: String,
         val hostIp: String,
-        val isWifiDirect: Boolean = true
+        val isWifiDirect: Boolean = true,
+        val frequency: Int = -1,
+        val lanIp: String = ""
     ) : HotspotState
     data class Error(
         val reasonCode: Int,
@@ -31,9 +33,10 @@ sealed interface HotspotState {
 }
 
 /**
- * مدير الشبكة اللاسلكية الذكي (مستوحى من استراتيجية Smart Switch: WIFI_DIRECT -> BRIDGE_AP):
- * 1. يحاول أولاً إنشاء مجموعة Wi-Fi Direct Group Owner (لا تتطلب GPS على أندرويد 13+ وتتجنب تعليق MIUI).
- * 2. في حال تعذّر Wi-Fi Direct، يتراجع تلقائياً في الخلفية إلى LocalOnlyHotspot دون أي تدخل من المستخدم.
+ * مدير الشبكة اللاسلكية ثلاثي المستويات (مستوحى من Smart Switch):
+ * 1. Wi-Fi Direct Group Owner (DIRECT-XX-PhoneClone_YY + التردد الفعلي MHz).
+ * 2. LocalOnlyHotspot كخطة تراجع تلقائية.
+ * 3. تضمين عنوان الراوتر المحلي (lanIp) تلقائياً للربط الفوري إذا كان الهاتفان على نفس الراوتر (Bridge AP).
  */
 class HotspotManager(private val context: Context) {
 
@@ -62,7 +65,6 @@ class HotspotManager(private val context: Context) {
             return
         }
 
-        // على أندرويد 12 وأقدم، كلاهما (Wi-Fi Direct وHotspot) يتطلبان تفعيل الموقع
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && !isLocationEnabled()) {
             _state.value = HotspotState.Error(
                 reasonCode = REASON_LOCATION_OFF,
@@ -76,9 +78,11 @@ class HotspotManager(private val context: Context) {
         closeReservationInternal()
         wifiDirectHost.stopGroup()
 
-        // المسار الأول والأفضل: Wi-Fi Direct Group Owner (سريع ولا يحتاج GPS على أندرويد 13+)
+        val currentLanIp = NetworkUtils.getCurrentWifiLanIp(appContext)
+
+        // المستوى 1: Wi-Fi Direct Group Owner
         if (wifiDirectHost.isSupported() && manager.isWifiEnabled) {
-            Log.i(TAG, "Attempting primary wireless host: Wi-Fi Direct")
+            Log.i(TAG, "Starting Level 1: Wi-Fi Direct Group Owner (lanIp=$currentLanIp)")
             wifiDirectHost.startGroup(
                 onStarted = { result ->
                     if (requestGeneration.get() != gen) {
@@ -89,18 +93,19 @@ class HotspotManager(private val context: Context) {
                         ssid = result.ssid,
                         password = result.password,
                         hostIp = result.hostIp,
-                        isWifiDirect = true
+                        isWifiDirect = true,
+                        frequency = result.frequency,
+                        lanIp = currentLanIp
                     )
                 },
                 onFailed = { p2pReason ->
                     if (requestGeneration.get() != gen) return@startGroup
-                    Log.w(TAG, "Wi-Fi Direct failed ($p2pReason); falling back to LocalOnlyHotspot")
-                    startLocalOnlyHotspotFallback(manager, gen)
+                    Log.w(TAG, "Wi-Fi Direct failed ($p2pReason); falling back to Level 2: LocalOnlyHotspot")
+                    startLocalOnlyHotspotFallback(manager, gen, currentLanIp)
                 }
             )
         } else {
-            // إذا كان الواي فاي مطفأً أو الجهاز لا يدعم Wi-Fi Direct، نجرب LocalOnlyHotspot مباشرة
-            startLocalOnlyHotspotFallback(manager, gen)
+            startLocalOnlyHotspotFallback(manager, gen, currentLanIp)
         }
     }
 
@@ -114,16 +119,28 @@ class HotspotManager(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun startLocalOnlyHotspotFallback(manager: WifiManager, gen: Int) {
+    private fun startLocalOnlyHotspotFallback(manager: WifiManager, gen: Int, currentLanIp: String) {
         if (requestGeneration.get() != gen) return
 
-        // على أغلب أجهزة أندرويد/MIUI، يتطلب LocalOnlyHotspot تفعيل الموقع
+        // إذا كان الموقع مغلقاً لكن الهاتف متصل بالفعل براوتر واي فاي، استخدم وضع الشبكة المحلية (Bridge LAN) بدلاً من الفشل!
         if (!isLocationEnabled()) {
-            _state.value = HotspotState.Error(
-                reasonCode = REASON_LOCATION_OFF,
-                message = "فعّل الموقع أو شغّل الواي فاي",
-                needsLocation = true
-            )
+            if (currentLanIp.isNotBlank()) {
+                Log.i(TAG, "Location off, using Level 3 Same-Router LAN mode: $currentLanIp")
+                _state.value = HotspotState.Running(
+                    ssid = "",
+                    password = "",
+                    hostIp = currentLanIp,
+                    isWifiDirect = false,
+                    frequency = -1,
+                    lanIp = currentLanIp
+                )
+            } else {
+                _state.value = HotspotState.Error(
+                    reasonCode = REASON_LOCATION_OFF,
+                    message = "فعّل الموقع أو اتصل بالواي فاي",
+                    needsLocation = true
+                )
+            }
             return
         }
 
@@ -131,10 +148,21 @@ class HotspotManager(private val context: Context) {
             if (requestGeneration.get() == gen && _state.value is HotspotState.Starting) {
                 Log.e(TAG, "LocalOnlyHotspot timed out")
                 closeReservationInternal()
-                _state.value = HotspotState.Error(
-                    reasonCode = REASON_TIMEOUT,
-                    message = "شغّل الواي فاي وأغلق نقطة الاتصال"
-                )
+                if (currentLanIp.isNotBlank()) {
+                    _state.value = HotspotState.Running(
+                        ssid = "",
+                        password = "",
+                        hostIp = currentLanIp,
+                        isWifiDirect = false,
+                        frequency = -1,
+                        lanIp = currentLanIp
+                    )
+                } else {
+                    _state.value = HotspotState.Error(
+                        reasonCode = REASON_TIMEOUT,
+                        message = "شغّل الواي فاي وأغلق نقطة الاتصال"
+                    )
+                }
             }
         }
         timeoutRunnable = watchdog
@@ -162,12 +190,14 @@ class HotspotManager(private val context: Context) {
                     mainHandler.postDelayed({
                         if (requestGeneration.get() != gen) return@postDelayed
                         val ip = NetworkUtils.getHotspotHostIp()
-                        Log.i(TAG, "LocalOnlyHotspot fallback READY: ssid=$ssid ip=$ip")
+                        Log.i(TAG, "Level 2 LocalOnlyHotspot READY: ssid=$ssid ip=$ip")
                         _state.value = HotspotState.Running(
                             ssid = ssid,
                             password = password,
                             hostIp = ip,
-                            isWifiDirect = false
+                            isWifiDirect = false,
+                            frequency = -1,
+                            lanIp = currentLanIp
                         )
                     }, 250L)
                 }
@@ -192,34 +222,52 @@ class HotspotManager(private val context: Context) {
                     if (requestGeneration.get() != gen) return
                     cancelTimeoutOnly()
                     reservation = null
-                    val locationOff = !isLocationEnabled()
-                    _state.value = HotspotState.Error(
-                        reasonCode = if (locationOff) REASON_LOCATION_OFF else reason,
-                        message = if (locationOff) "فعّل الموقع أولاً" else mapReasonToArabicMessage(reason),
-                        needsLocation = locationOff
-                    )
+                    if (currentLanIp.isNotBlank()) {
+                        Log.i(TAG, "LocalOnlyHotspot failed ($reason); falling back to Level 3 LAN: $currentLanIp")
+                        _state.value = HotspotState.Running(
+                            ssid = "",
+                            password = "",
+                            hostIp = currentLanIp,
+                            isWifiDirect = false,
+                            frequency = -1,
+                            lanIp = currentLanIp
+                        )
+                    } else {
+                        val locationOff = !isLocationEnabled()
+                        _state.value = HotspotState.Error(
+                            reasonCode = if (locationOff) REASON_LOCATION_OFF else reason,
+                            message = if (locationOff) "فعّل الموقع أولاً" else mapReasonToArabicMessage(reason),
+                            needsLocation = locationOff
+                        )
+                    }
                 }
             }, mainHandler)
         } catch (se: SecurityException) {
             cancelTimeoutOnly()
-            val locationOff = !isLocationEnabled()
-            _state.value = HotspotState.Error(
-                reasonCode = if (locationOff) REASON_LOCATION_OFF else REASON_SECURITY_EXCEPTION,
-                message = if (locationOff) "فعّل الموقع أولاً" else "يلزم منح الأذونات",
-                needsLocation = locationOff
-            )
+            if (currentLanIp.isNotBlank()) {
+                _state.value = HotspotState.Running("", "", currentLanIp, false, -1, currentLanIp)
+            } else {
+                val locationOff = !isLocationEnabled()
+                _state.value = HotspotState.Error(
+                    reasonCode = if (locationOff) REASON_LOCATION_OFF else REASON_SECURITY_EXCEPTION,
+                    message = if (locationOff) "فعّل الموقع أولاً" else "يلزم منح الأذونات",
+                    needsLocation = locationOff
+                )
+            }
         } catch (ise: IllegalStateException) {
             cancelTimeoutOnly()
-            _state.value = HotspotState.Error(
-                reasonCode = 2,
-                message = "أغلق نقطة الاتصال الشخصية"
-            )
+            if (currentLanIp.isNotBlank()) {
+                _state.value = HotspotState.Running("", "", currentLanIp, false, -1, currentLanIp)
+            } else {
+                _state.value = HotspotState.Error(reasonCode = 2, message = "أغلق نقطة الاتصال الشخصية")
+            }
         } catch (e: Exception) {
             cancelTimeoutOnly()
-            _state.value = HotspotState.Error(
-                reasonCode = REASON_UNKNOWN,
-                message = "تعذّر تفعيل الشبكة"
-            )
+            if (currentLanIp.isNotBlank()) {
+                _state.value = HotspotState.Running("", "", currentLanIp, false, -1, currentLanIp)
+            } else {
+                _state.value = HotspotState.Error(reasonCode = REASON_UNKNOWN, message = "تعذّر تفعيل الشبكة")
+            }
         }
     }
 
