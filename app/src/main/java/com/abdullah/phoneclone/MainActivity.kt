@@ -29,7 +29,9 @@ import com.abdullah.phoneclone.core.data.DefaultSmsRoleHelper
 import com.abdullah.phoneclone.core.protocol.DataCategory
 import com.abdullah.phoneclone.core.usb.UsbAccessoryAttachedActivity
 import com.abdullah.phoneclone.ui.screens.CategoryPickerScreen
+import com.abdullah.phoneclone.core.storage.ExternalOperationMode
 import com.abdullah.phoneclone.ui.screens.CompletionReportScreen
+import com.abdullah.phoneclone.ui.screens.ExternalStorageScreen
 import com.abdullah.phoneclone.ui.screens.HistoryScreen
 import com.abdullah.phoneclone.ui.screens.HomeScreen
 import com.abdullah.phoneclone.ui.screens.ReceiverScanScreen
@@ -49,6 +51,7 @@ class MainActivity : ComponentActivity() {
 
     private var pendingRoleAfterPermissions: AppRole = AppRole.NONE
     private var pendingUseUsbAfterPermissions: Boolean = false
+    private var pendingOpenExternalStorageAfterPermissions: Boolean = false
     private var pendingStartCloneAfterSmsRole: Boolean = false
     private var pendingUseSavedCheckpoint: Boolean = false
     private var pendingInstallAction: (() -> Unit)? = null
@@ -161,6 +164,7 @@ class MainActivity : ComponentActivity() {
                             connectionMode = state.connectionMode,
                             onSelectConnectionMode = viewModel::selectConnectionMode,
                             onToggleTheme = viewModel::toggleTheme,
+                            onOpenExternalStorage = { requestPermissionsForExternalStorage() },
                             onOpenHistory = viewModel::openHistory,
                             onRestoreDefaultSmsApp = {
                                 val restoreIntent = DefaultSmsRoleHelper.createRestoreDefaultSmsIntent(
@@ -186,6 +190,19 @@ class MainActivity : ComponentActivity() {
                             records = state.historyRecords,
                             onDeleteRecord = viewModel::deleteHistoryRecord,
                             onClearAll = viewModel::clearAllHistory,
+                            onBack = viewModel::returnToHome
+                        )
+
+                        ScreenRoute.EXTERNAL_STORAGE -> ExternalStorageScreen(
+                            volumes = state.externalVolumes,
+                            selectedVolume = state.selectedExternalVolume,
+                            backups = state.externalBackups,
+                            isScanning = state.isScanningExternalStorage,
+                            onSelectVolume = viewModel::selectExternalVolume,
+                            onRefresh = viewModel::refreshExternalStorage,
+                            onStartBackup = viewModel::prepareExternalBackupPicker,
+                            onSelectRestoreBackup = viewModel::prepareExternalRestorePicker,
+                            onDeleteBackup = viewModel::deleteExternalBackup,
                             onBack = viewModel::returnToHome
                         )
 
@@ -234,6 +251,7 @@ class MainActivity : ComponentActivity() {
                             role = state.role,
                             usbLinkState = state.usbLinkState,
                             usbBridgeState = state.usbBridgeState,
+                            connectionError = state.connectionError,
                             onSwitchToWifi = {
                                 if (state.role == AppRole.SENDER) {
                                     requestPermissionsThenStart(AppRole.SENDER, useUsb = false)
@@ -268,10 +286,22 @@ class MainActivity : ComponentActivity() {
                                     onToggleCategory = viewModel::toggleCategory,
                                     onToggleApp = viewModel::toggleAppSelection,
                                     onSetAllAppsSelected = viewModel::setAllAppsSelected,
+                                    primaryActionLabel = when (state.externalOperationMode) {
+                                        ExternalOperationMode.BACKUP -> "بدء النسخ"
+                                        ExternalOperationMode.RESTORE -> "بدء الاستعادة"
+                                        ExternalOperationMode.NONE -> "بدء النقل"
+                                    },
+                                    showSkipDuplicatesToggle = state.externalOperationMode != ExternalOperationMode.BACKUP,
                                     onStartTransfer = {
                                         handleStartTransferWithSmsRoleCheck(useSavedCheckpoint = false)
                                     },
-                                    onBack = viewModel::returnToHome
+                                    onBack = {
+                                        if (state.externalOperationMode != ExternalOperationMode.NONE) {
+                                            viewModel.openExternalStorage()
+                                        } else {
+                                            viewModel.returnToHome()
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -384,12 +414,16 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshEnvironmentChecks()
+        if (viewModel.uiState.value.currentScreen == ScreenRoute.EXTERNAL_STORAGE) {
+            viewModel.refreshExternalStorage()
+        }
     }
 
     private fun handleIncomingUsbIntent(intent: Intent?) {
         val action = intent?.action ?: return
         if (action == UsbAccessoryAttachedActivity.ACTION_OPEN_USB_MODE ||
-            action == UsbManager.ACTION_USB_ACCESSORY_ATTACHED
+            action == UsbManager.ACTION_USB_ACCESSORY_ATTACHED ||
+            action == UsbManager.ACTION_USB_DEVICE_ATTACHED
         ) {
             when (viewModel.uiState.value.currentScreen) {
                 ScreenRoute.SENDER_WAIT -> requestPermissionsThenStart(AppRole.SENDER, useUsb = true)
@@ -400,7 +434,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun requestPermissionsForExternalStorage() {
+        pendingRoleAfterPermissions = AppRole.NONE
+        pendingUseUsbAfterPermissions = true
+        pendingOpenExternalStorageAfterPermissions = true
+        val missing = PermissionHelper.missingRuntimePermissions(this, forReceiver = false)
+        if (missing.isNotEmpty()) {
+            runtimePermissionsLauncher.launch(missing)
+        } else {
+            continueRoleFlowAfterPermissions()
+        }
+    }
+
     private fun requestPermissionsThenStart(role: AppRole, useUsb: Boolean = false) {
+        pendingOpenExternalStorageAfterPermissions = false
         pendingRoleAfterPermissions = role
         pendingUseUsbAfterPermissions = useUsb
         val needCamera = role == AppRole.RECEIVER && !useUsb
@@ -429,10 +476,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchPendingRoleFlow() {
+        val openExternal = pendingOpenExternalStorageAfterPermissions
         val role = pendingRoleAfterPermissions
         val useUsb = pendingUseUsbAfterPermissions
+        pendingOpenExternalStorageAfterPermissions = false
         pendingRoleAfterPermissions = AppRole.NONE
         pendingUseUsbAfterPermissions = false
+
+        if (openExternal) {
+            viewModel.openExternalStorage()
+            return
+        }
 
         when (role) {
             AppRole.SENDER -> if (useUsb) viewModel.startUsbFlow(AppRole.SENDER) else viewModel.startSenderFlow()
@@ -449,7 +503,8 @@ class MainActivity : ComponentActivity() {
             state.selectedCategories
         }
 
-        val needsSmsRole = DataCategory.SMS in cats && !DefaultSmsRoleHelper.isDefaultSmsApp(this)
+        val isBackupOnly = state.externalOperationMode == ExternalOperationMode.BACKUP
+        val needsSmsRole = !isBackupOnly && DataCategory.SMS in cats && !DefaultSmsRoleHelper.isDefaultSmsApp(this)
         if (needsSmsRole) {
             viewModel.rememberPreviousDefaultSmsPackage()
             val intent = DefaultSmsRoleHelper.createRequestDefaultSmsIntent(this)
