@@ -42,9 +42,10 @@ sealed interface UsbBridgeState {
 }
 
 /**
- * جسر TCP-over-USB ثنائي الاتجاه (Multiplexer):
- * يسمح بتشغيل خادم وعميل Ktor (WebSocket + 4 تنزيلات HTTP متوازية مع Range Resume)
- * مباشرة فوق كابل USB-C دون تغيير أي سطر في محرك النقل، وبغض النظر أيهما Host وأيهما Accessory.
+ * جسر TCP-over-USB ثنائي الاتجاه (Multiplexer) مُحصّن ضد سباق الخيوط (Race-Free):
+ * - يسجّل طابور الاستقبال للـ streamId لحظياً قبل فتح السوكت المحلي حتى لا تضيع أول حزمة HTTP/WebSocket.
+ * - ينفّذ إغلاقاً رشيقاً (Graceful EOF) بتمرير POISON_PILL في نهاية الطابور بدلاً من مسحه،
+ *   لضمان تسليم آخر بايتات الاستجابة قبل إغلاق السوكت.
  */
 class UsbTcpBridge(
     private val transport: UsbTransport,
@@ -56,8 +57,7 @@ class UsbTcpBridge(
     private val running = AtomicBoolean(false)
     private val nextStreamId = AtomicInteger(1)
 
-    // طابور كتابة محدود لمنع استهلاك الذاكرة (Backpressure طبيعي)
-    private val usbWriteQueue = ArrayBlockingQueue<ByteArray>(96)
+    private val usbWriteQueue = ArrayBlockingQueue<ByteArray>(128)
     private val streams = ConcurrentHashMap<Int, StreamContext>()
 
     private var receiverProxySocket: ServerSocket? = null
@@ -66,15 +66,28 @@ class UsbTcpBridge(
 
     private class StreamContext(
         val streamId: Int,
-        val socket: Socket,
-        val writeQueue: ArrayBlockingQueue<ByteArray> = ArrayBlockingQueue(64),
-        val closed: AtomicBoolean = AtomicBoolean(false)
+        @Volatile var socket: Socket? = null,
+        val writeQueue: ArrayBlockingQueue<ByteArray> = ArrayBlockingQueue(96),
+        val closed: AtomicBoolean = AtomicBoolean(false),
+        val remoteEof: AtomicBoolean = AtomicBoolean(false)
     ) {
-        fun closeQuietly() {
+        /** إغلاق رشيق عند استلام TYPE_CLOSE من الطرف البعيد: يترك البيانات الموجودة في الطابور تُكتب أولاً. */
+        fun signalRemoteClose() {
+            if (remoteEof.compareAndSet(false, true)) {
+                if (!writeQueue.offer(POISON_PILL)) {
+                    // إذا كان الطابور ممتلئاً بالكامل نغلق فوراً لتجنب التعليق
+                    forceClose()
+                }
+            }
+        }
+
+        /** إغلاق فوري عند خطأ محلي أو إيقاف الجسر بالكامل. */
+        fun forceClose() {
             if (closed.compareAndSet(false, true)) {
+                remoteEof.set(true)
                 writeQueue.clear()
                 writeQueue.offer(POISON_PILL)
-                runCatching { socket.close() }
+                runCatching { socket?.close() }
             }
         }
     }
@@ -83,21 +96,18 @@ class UsbTcpBridge(
         if (!running.compareAndSet(false, true)) return
         _state.value = UsbBridgeState.Handshaking
 
-        // 1. خيط الكتابة إلى USB بأعلى أولوية (كما في EasyShare)
         Thread({ usbWriterLoop() }, "UsbBridge-Writer").apply {
             priority = Thread.MAX_PRIORITY
             isDaemon = true
             start()
         }
 
-        // 2. خيط القراءة من USB وتوزيع الحزم على التدفقات بأعلى أولوية
         Thread({ usbReaderLoop() }, "UsbBridge-Reader").apply {
             priority = Thread.MAX_PRIORITY
             isDaemon = true
             start()
         }
 
-        // 3. إرسال رسالة التعارف HELLO بانتظام حتى يستجيب الطرف الآخر
         Thread({
             val hello = UsbHelloPayload(
                 role = if (isSenderRole) "sender" else "receiver",
@@ -106,11 +116,11 @@ class UsbTcpBridge(
             )
             val bytes = TransferJson.encodeToString(hello).toByteArray(Charsets.UTF_8)
             var attempts = 0
-            while (running.get() && _state.value is UsbBridgeState.Handshaking && attempts < 20) {
+            while (running.get() && _state.value is UsbBridgeState.Handshaking && attempts < 25) {
                 enqueueFrame(UsbProtocolConstants.TYPE_HELLO, 0, bytes, bytes.size)
                 attempts++
                 try {
-                    Thread.sleep(600L)
+                    Thread.sleep(500L)
                 } catch (_: InterruptedException) {
                     break
                 }
@@ -138,7 +148,7 @@ class UsbTcpBridge(
 
     private fun usbReaderLoop() {
         val rawBuf = ByteArray(UsbProtocolConstants.MAX_USB_PACKET_SIZE)
-        val accumulator = ByteBuffer.allocate(UsbProtocolConstants.MAX_USB_PACKET_SIZE * 4).apply {
+        var accumulator = ByteBuffer.allocate(UsbProtocolConstants.MAX_USB_PACKET_SIZE * 4).apply {
             order(ByteOrder.BIG_ENDIAN)
         }
 
@@ -151,16 +161,18 @@ class UsbTcpBridge(
                 }
                 if (n == 0) continue
 
+                // توسيع المخزن بأمان إذا امتلأ بدلاً من إفساده بـ compact() في وضع الكتابة
                 if (accumulator.remaining() < n) {
-                    accumulator.compact()
-                    if (accumulator.remaining() < n) {
-                        throw IOException("USB framing buffer overflow")
-                    }
+                    val newCap = (accumulator.capacity() + n) * 2
+                    val expanded = ByteBuffer.allocate(newCap).order(ByteOrder.BIG_ENDIAN)
+                    accumulator.flip()
+                    expanded.put(accumulator)
+                    accumulator = expanded
                 }
+
                 accumulator.put(rawBuf, 0, n)
                 accumulator.flip()
 
-                // استخراج جميع الإطارات المكتملة من الذاكرة المؤقتة
                 while (accumulator.remaining() >= UsbProtocolConstants.FRAME_HEADER_SIZE) {
                     accumulator.mark()
                     val magic = accumulator.short
@@ -204,9 +216,9 @@ class UsbTcpBridge(
             UsbProtocolConstants.TYPE_OPEN -> handleRemoteOpen(streamId)
             UsbProtocolConstants.TYPE_DATA -> handleRemoteData(streamId, payload)
             UsbProtocolConstants.TYPE_CLOSE -> handleRemoteClose(streamId)
+            UsbProtocolConstants.TYPE_OPEN_FAIL -> handleRemoteClose(streamId)
             UsbProtocolConstants.TYPE_PING -> enqueueFrame(UsbProtocolConstants.TYPE_PONG, 0, EMPTY_BYTES, 0)
             UsbProtocolConstants.TYPE_OPEN_OK,
-            UsbProtocolConstants.TYPE_OPEN_FAIL,
             UsbProtocolConstants.TYPE_PONG -> Unit
         }
     }
@@ -217,7 +229,6 @@ class UsbTcpBridge(
         }.getOrNull() ?: return
 
         if (isSenderRole && peer.role == "receiver") {
-            // إرسال رد HELLO تأكيدي للهاتف الجديد
             val reply = UsbHelloPayload(
                 role = "sender",
                 serverPort = senderServerPort,
@@ -231,25 +242,16 @@ class UsbTcpBridge(
                 startReceiverLocalProxy(peer.token, peer.deviceName)
             }
         } else if (isSenderRole == (peer.role == "sender")) {
-            failBridge("تم اختيار نفس الدور على الهاتفين! اختر (الهاتف القديم) على أحدهما و(الهاتف الجديد) على الآخر.")
+            failBridge("اختر (الهاتف القديم) على جهاز و(الهاتف الجديد) على الآخر")
         }
     }
 
-    /**
-     * على الهاتف الجديد: يفتح ServerSocket محلياً على 127.0.0.1 ليتصل به CloneTransferClient كأنه واي فاي.
-     */
     private fun startReceiverLocalProxy(token: String, peerName: String) {
         try {
             val server = ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
             receiverProxySocket = server
             val localPort = server.localPort
             Log.i(TAG, "USB local TCP proxy listening on 127.0.0.1:$localPort")
-
-            _state.value = UsbBridgeState.ReceiverProxyReady(
-                localProxyPort = localPort,
-                token = token,
-                peerDeviceName = peerName
-            )
 
             Thread({
                 try {
@@ -261,7 +263,7 @@ class UsbTcpBridge(
                         streams[streamId] = ctx
 
                         enqueueFrame(UsbProtocolConstants.TYPE_OPEN, streamId, EMPTY_BYTES, 0)
-                        launchStreamWorkers(ctx)
+                        launchStreamWorkers(ctx, clientSocket)
                     }
                 } catch (_: Exception) {
                 }
@@ -269,6 +271,12 @@ class UsbTcpBridge(
                 isDaemon = true
                 start()
             }
+
+            _state.value = UsbBridgeState.ReceiverProxyReady(
+                localProxyPort = localPort,
+                token = token,
+                peerDeviceName = peerName
+            )
         } catch (e: Exception) {
             Log.e(TAG, "Failed starting local TCP proxy", e)
             failBridge("تعذّر إنشاء الجسر المحلي عبر USB")
@@ -276,24 +284,36 @@ class UsbTcpBridge(
     }
 
     /**
-     * على الهاتف القديم (المرسِل): يفتح اتصالاً محلياً نحو CloneHttpServer عند وصول طلب OPEN من الهاتف الجديد.
+     * على الهاتف القديم (المرسِل):
+     * نسجّل StreamContext فوراً داخل streams قبل إطلاق خيط الاتصال بالسوكت المحلي،
+     * حتى تتجمع أي حزم TYPE_DATA فورية في writeQueue ولا تضيع أبداً!
      */
     private fun handleRemoteOpen(streamId: Int) {
         if (!isSenderRole || senderServerPort <= 0) {
             enqueueFrame(UsbProtocolConstants.TYPE_OPEN_FAIL, streamId, EMPTY_BYTES, 0)
             return
         }
+
+        val ctx = StreamContext(streamId = streamId, socket = null)
+        streams[streamId] = ctx
+
         Thread({
             try {
                 val targetSocket = Socket("127.0.0.1", senderServerPort).apply {
                     tcpNoDelay = true
                 }
-                val ctx = StreamContext(streamId, targetSocket)
-                streams[streamId] = ctx
+                if (ctx.closed.get() || !running.get()) {
+                    runCatching { targetSocket.close() }
+                    streams.remove(streamId)
+                    return@Thread
+                }
+                ctx.socket = targetSocket
                 enqueueFrame(UsbProtocolConstants.TYPE_OPEN_OK, streamId, EMPTY_BYTES, 0)
-                launchStreamWorkers(ctx)
+                launchStreamWorkers(ctx, targetSocket)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed opening local server socket for stream=$streamId", e)
+                streams.remove(streamId)
+                ctx.forceClose()
                 enqueueFrame(UsbProtocolConstants.TYPE_CLOSE, streamId, EMPTY_BYTES, 0)
             }
         }, "UsbBridge-Open-$streamId").apply {
@@ -302,12 +322,12 @@ class UsbTcpBridge(
         }
     }
 
-    private fun launchStreamWorkers(ctx: StreamContext) {
+    private fun launchStreamWorkers(ctx: StreamContext, socket: Socket) {
         // 1. قراءة من السوكت المحلي وإرسالها عبر USB
         Thread({
             val buf = ByteArray(UsbProtocolConstants.MAX_FRAME_PAYLOAD_SIZE)
             try {
-                val input = ctx.socket.getInputStream()
+                val input = socket.getInputStream()
                 while (running.get() && !ctx.closed.get()) {
                     val read = input.read(buf)
                     if (read <= 0) break
@@ -315,10 +335,13 @@ class UsbTcpBridge(
                 }
             } catch (_: Exception) {
             } finally {
-                streams.remove(ctx.streamId)
-                ctx.closeQuietly()
                 if (running.get()) {
                     enqueueFrame(UsbProtocolConstants.TYPE_CLOSE, ctx.streamId, EMPTY_BYTES, 0)
+                }
+                runCatching { socket.shutdownInput() }
+                if (ctx.remoteEof.get()) {
+                    streams.remove(ctx.streamId)
+                    ctx.forceClose()
                 }
             }
         }, "UsbBridge-SockIn-${ctx.streamId}").apply {
@@ -326,20 +349,28 @@ class UsbTcpBridge(
             start()
         }
 
-        // 2. كتابة البيانات القادمة من USB إلى السوكت المحلي (غير حاجب لخيط قراءة USB)
+        // 2. تفريغ writeQueue (بما في ذلك البيانات التي وصلت قبل اكتمال Socket) إلى السوكت المحلي
         Thread({
             try {
-                val out = ctx.socket.getOutputStream()
+                val out = socket.getOutputStream()
                 while (running.get() && !ctx.closed.get()) {
                     val chunk = ctx.writeQueue.take()
-                    if (chunk === POISON_PILL) break
+                    if (chunk === POISON_PILL) {
+                        runCatching { out.flush() }
+                        runCatching { socket.shutdownOutput() }
+                        break
+                    }
                     out.write(chunk)
                     out.flush()
                 }
             } catch (_: Exception) {
-            } finally {
                 streams.remove(ctx.streamId)
-                ctx.closeQuietly()
+                ctx.forceClose()
+            } finally {
+                if (ctx.remoteEof.get() && socket.isInputShutdown) {
+                    streams.remove(ctx.streamId)
+                    ctx.forceClose()
+                }
             }
         }, "UsbBridge-SockOut-${ctx.streamId}").apply {
             isDaemon = true
@@ -349,13 +380,14 @@ class UsbTcpBridge(
 
     private fun handleRemoteData(streamId: Int, payload: ByteArray) {
         val ctx = streams[streamId] ?: return
-        if (!ctx.closed.get()) {
+        if (!ctx.closed.get() && !ctx.remoteEof.get()) {
             runCatching { ctx.writeQueue.put(payload) }
         }
     }
 
     private fun handleRemoteClose(streamId: Int) {
-        streams.remove(streamId)?.closeQuietly()
+        val ctx = streams[streamId] ?: return
+        ctx.signalRemoteClose()
     }
 
     private fun enqueueFrame(type: Byte, streamId: Int, payload: ByteArray, length: Int) {
@@ -390,7 +422,7 @@ class UsbTcpBridge(
     private fun releaseInternal() {
         runCatching { receiverProxySocket?.close() }
         receiverProxySocket = null
-        streams.values.forEach { it.closeQuietly() }
+        streams.values.forEach { it.forceClose() }
         streams.clear()
         usbWriteQueue.clear()
         usbWriteQueue.offer(POISON_PILL)
