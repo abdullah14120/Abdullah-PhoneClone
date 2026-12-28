@@ -48,6 +48,7 @@ fun UsbConnectScreen(
     role: AppRole,
     usbLinkState: UsbLinkState,
     usbBridgeState: UsbBridgeState,
+    connectionError: String?,
     onSwitchToWifi: () -> Unit,
     onRetry: () -> Unit,
     onBack: () -> Unit
@@ -115,6 +116,7 @@ fun UsbConnectScreen(
         val errorText = when {
             usbLinkState is UsbLinkState.Error -> usbLinkState.message
             usbBridgeState is UsbBridgeState.Disconnected -> usbBridgeState.reason
+            !connectionError.isNullOrBlank() -> connectionError
             else -> null
         }
 
@@ -146,9 +148,10 @@ fun UsbConnectScreen(
                         }
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = "تعذّر الربط عبر USB",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface
+                            text = errorText,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(18.dp))
                         GradientPrimaryButton(
